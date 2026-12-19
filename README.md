@@ -39,9 +39,11 @@ The HTML uses a single semantic `<article>`, real headings and lists, no JavaScr
    - `INSTAPAPER_USERNAME` — the Instapaper email address or username.
    - `INSTAPAPER_PASSWORD` — the account password. If the account has no password, save an empty value if GitHub permits it; otherwise use any placeholder value, which the Simple API documentation says is accepted for passwordless accounts.
    - Optional second account: `INSTAPAPER_USERNAME_SECONDARY` and `INSTAPAPER_PASSWORD_SECONDARY`. Tento účet dostává výhradně indonéský report `/id/index.html`; primární účet nadále dostává pouze český `/index.html`. Když sekundární účet není nastaven, indonéská verze se publikuje na Pages, ale do Instapaperu se neposílá.
+   - `INSTAPAPER_ACCESS_TOKEN` — osobní přístupový token pro Instapaper API v2, který používá pouze úklidový sweep (viz níže); doručování samotné běží dál přes Simple API. Vygenerujte ho na <https://www.instapaper.com/developers/applications> (vyberte nebo vytvořte aplikaci → „Generate access token“; token se zobrazí jen jednou). Bez něj se sweep krok přeskočí.
+   - Volitelně `INSTAPAPER_ACCESS_TOKEN_SECONDARY` — totéž pro sekundární účet; když je nastaven, sweep uklidí i indonéské edice v něm.
 5. Open **Actions → Daily World Briefing → Run workflow**. Leave the date blank and `Send the published URL to Instapaper` off for the first test.
 6. When the run is green, open the deployment URL shown in the `deploy` job and verify the article.
-7. Run it once more with `Send the published URL to Instapaper` enabled. Confirm that the article appears in Instapaper and then sync the Instapaper integration on Kobo.
+7. Run it once more with `Send the published URL to Instapaper` enabled. Confirm that the article appears in Instapaper and then sync the Instapaper integration on Kobo. To preview the cleanup before it ever deletes anything, also enable `Preview the Instapaper sweep (dry-run)` on a manual run — the step log lists exactly which old editions would be deleted and which are kept (liked, too recent, custom folder).
 
 The scheduled run is every day at **06:15 UTC** (07:15 in Prague winter time, 08:15 in summer time). Edit the cron line in `.github/workflows/daily-briefing.yml` if you prefer another time. GitHub schedules are UTC and may start a little late during periods of high load.
 
@@ -54,6 +56,7 @@ The scheduled run is every day at **06:15 UTC** (07:15 in Prague winter time, 08
 5. Commits the generated `site/` files back to the repository using GitHub's built-in token.
 6. Deploys only `site/` through the official GitHub Pages actions.
 7. Waits until the dated page is reachable, then calls `https://www.instapaper.com/api/add` over HTTPS using HTTP Basic Auth. HTTP 201 is required.
+8. Sweeps the Instapaper accounts through API v2 (`scripts/instapaper_sweep.py`, bearer token): permanently deletes editions saved more than 48 hours ago, but only bookmarks whose URL starts with this project's Pages site **and** whose title starts with this project's edition titles — never liked (starred) ones, never ones filed into a custom folder. Every other bookmark, including everything you added yourself, is left untouched. The step aborts without deleting anything if more than 100 candidates appear, and runs with `continue-on-error` so a sweep problem never fails an otherwise successful run. Manual runs can preview it with the `sweep_dry_run` input (lists what would be deleted, deletes nothing).
 
 Scheduled runs send the Czech root report to the primary Instapaper account and, when configured, the separate Bahasa Indonesia report to the secondary account. Manual runs do the same only when the workflow input is enabled. Instapaper receives a run-specific query parameter so a manual rerun fetches the newly generated page instead of reusing a cached copy.
 
@@ -98,6 +101,7 @@ For a live-data test, omit `--fixture`. Set the `FRED_API_KEY` environment varia
 - **Instapaper returns 403:** recreate both secrets and make sure the username is the Instapaper username, not necessarily an email address.
 - **Instapaper returns 400:** the URL may be missing or the API rate limit may have been reached. Inspect the job log; credentials are never printed.
 - **FRED returns 403 / too few indicators available:** the keyless graph CSV endpoint is behind bot protection. Create a free key at <https://fredaccount.stlouisfed.org/apikey> and save it as the `FRED_API_KEY` secret so the workflow uses the official API.
+- **Sweep step returns HTTP 401/403:** the `INSTAPAPER_ACCESS_TOKEN` secret is missing, invalid or revoked. Generate a new token at <https://www.instapaper.com/developers/applications> and update the secret.
 - **Report generation refuses to publish:** more than half of the risk-model weight was unavailable. Re-run later rather than publishing an overly incomplete score.
 - **Schedule did not run:** scheduled workflows run only from the default branch and GitHub may disable schedules after 60 days without repository activity in a public repository. A manual run reactivates the workflow.
 
@@ -106,7 +110,8 @@ For a live-data test, omit `--fixture`. Set the `FRED_API_KEY` environment varia
 - FRED series pages and downloads: <https://fred.stlouisfed.org/>
 - FRED API (official, key required): <https://fred.stlouisfed.org/docs/api/fred/>
 - GitHub Pages custom workflows: <https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages>
-- Instapaper Simple API: <https://www.instapaper.com/api/simple>
+- Instapaper Simple API (delivery): <https://www.instapaper.com/api/simple>
+- Instapaper API v2 (sweep): <https://www.instapaper.com/developers>
 - SerpApi Google Flights API: <https://serpapi.com/google-flights-api>
 
 No secrets are embedded in the generated site, repository or Pages artifact.

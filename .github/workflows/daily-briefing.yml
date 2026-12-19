@@ -15,6 +15,11 @@ on:
         required: true
         default: false
         type: boolean
+      sweep_dry_run:
+        description: "Preview the Instapaper sweep (dry-run) without deleting anything"
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: daily-world-briefing-pages
@@ -137,6 +142,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
       - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
@@ -196,4 +204,35 @@ jobs:
             send_to_instapaper secondary "$INSTAPAPER_USERNAME_SECONDARY" "$INSTAPAPER_PASSWORD_SECONDARY" "${PAGE_URL%/}/id/index.html?run=${RUN_ID}" "Ringkasan harian pasar dan hidup sehat — $REPORT_DATE"
           else
             echo "Secondary Instapaper account is not configured; skipping the Indonesian report."
+          fi
+
+      - name: Sweep old editions from Instapaper
+        if: needs.build.outputs.should_notify == 'true'
+        continue-on-error: true
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          SWEEP_DRY_RUN: ${{ inputs.sweep_dry_run }}
+          INSTAPAPER_ACCESS_TOKEN: ${{ secrets.INSTAPAPER_ACCESS_TOKEN }}
+          INSTAPAPER_ACCESS_TOKEN_SECONDARY: ${{ secrets.INSTAPAPER_ACCESS_TOKEN_SECONDARY }}
+        run: |
+          if [[ -z "$INSTAPAPER_ACCESS_TOKEN" ]]; then
+            echo "INSTAPAPER_ACCESS_TOKEN secret is not set; skipping the sweep."
+            exit 0
+          fi
+          BASE="${PAGE_URL%/}"
+          DRY_RUN_FLAG=""
+          if [[ "$SWEEP_DRY_RUN" == "true" ]]; then DRY_RUN_FLAG="--dry-run"; fi
+          echo "Sweeping the primary account (Czech editions older than 48 h)..."
+          python3 scripts/instapaper_sweep.py \
+            --url-prefix "$BASE/" \
+            --title-prefix "Denní přehled trhů a zdravého života" \
+            --older-than-hours 48 $DRY_RUN_FLAG
+          if [[ -n "$INSTAPAPER_ACCESS_TOKEN_SECONDARY" ]]; then
+            echo "Sweeping the secondary account (Indonesian editions older than 48 h)..."
+            INSTAPAPER_ACCESS_TOKEN="$INSTAPAPER_ACCESS_TOKEN_SECONDARY" python3 scripts/instapaper_sweep.py \
+              --url-prefix "$BASE/id/" \
+              --title-prefix "Ringkasan harian pasar dan hidup sehat" \
+              --older-than-hours 48 $DRY_RUN_FLAG
+          else
+            echo "No secondary access token; skipping the secondary account sweep."
           fi
