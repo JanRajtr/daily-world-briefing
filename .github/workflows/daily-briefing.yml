@@ -65,6 +65,8 @@ jobs:
           python -m unittest discover -s news/tests -v
 
       - name: Generate Czech market component
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python scripts/generate_report.py --profile cs-buddhist --date "${{ steps.date.outputs.report_date }}" --output work/cs-market
 
       - name: Generate Czech world-news component
@@ -88,6 +90,8 @@ jobs:
         run: sleep 65
 
       - name: Generate Indonesian market component
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python scripts/generate_report.py --profile id-islamic --date "${{ steps.date.outputs.report_date }}" --output work/id-market
 
       - name: Generate Indonesian world-news component

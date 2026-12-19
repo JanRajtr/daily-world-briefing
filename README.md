@@ -35,6 +35,7 @@ The HTML uses a single semantic `<article>`, real headings and lists, no JavaScr
 4. Open **Settings → Secrets and variables → Actions → New repository secret** and add:
    - `GROQ_API_KEY` — klíč Groq používaný pro zdrojově podložené české shrnutí ekonomických zpráv a webovou rešerši s překladem citátů, učení, receptů a zdravotního tipu.
    - `SERPAPI_API_KEY` — klíč SerpApi pro aktuální porovnání business-class letenek v Google Flights. Bez něj se letenková sekce bezpečně vynechá.
+   - `FRED_API_KEY` — klíč k oficiálnímu FRED API (<https://api.stlouisfed.org>) pro stažení rizikových ukazatelů; zdarma po registraci na <https://fredaccount.stlouisfed.org/apikey>. Bez klíče skript použije záložní veřejný CSV endpoint (`fred.stlouisfed.org/graph/fredgraph.csv`), který FRED nově chrání proti botům a občas vrací HTTP 403 — pak může sestavení odmítnout publikovat pro nedostatek dat.
    - `INSTAPAPER_USERNAME` — the Instapaper email address or username.
    - `INSTAPAPER_PASSWORD` — the account password. If the account has no password, save an empty value if GitHub permits it; otherwise use any placeholder value, which the Simple API documentation says is accepted for passwordless accounts.
    - Optional second account: `INSTAPAPER_USERNAME_SECONDARY` and `INSTAPAPER_PASSWORD_SECONDARY`. Tento účet dostává výhradně indonéský report `/id/index.html`; primární účet nadále dostává pouze český `/index.html`. Když sekundární účet není nastaven, indonéská verze se publikuje na Pages, ale do Instapaperu se neposílá.
@@ -47,7 +48,7 @@ The scheduled run is every day at **06:15 UTC** (07:15 in Prague winter time, 08
 ## How the workflow behaves
 
 1. Determines today's date in `Europe/Prague` (or validates the manual date).
-2. Downloads CSV observations directly from public FRED graph endpoints; no API key is used.
+2. Downloads observations from the official FRED API (`api.stlouisfed.org`) using the `FRED_API_KEY` secret; without the key it falls back to the public graph CSV endpoint, whose bot protection may answer HTTP 403.
 3. Retries transient downloads. A partial report is allowed only while at least 50% of the configured weight remains; missing indicators are disclosed in the article.
 4. Replaces `index.html` and its tiny JSON metadata record with the current report.
 5. Commits the generated `site/` files back to the repository using GitHub's built-in token.
@@ -88,7 +89,7 @@ python -m http.server 8000 --directory work/test-site
 
 Then open `http://localhost:8000/index.html`.
 
-For a live-data test, omit `--fixture`. The machine must be able to reach `fred.stlouisfed.org`.
+For a live-data test, omit `--fixture`. Set the `FRED_API_KEY` environment variable (or create a gitignored `.fred-api-key` file in the repository root) to use the official FRED API; without a key the script falls back to the public graph CSV endpoint at `fred.stlouisfed.org`, which bot protection may block.
 
 ## Troubleshooting
 
@@ -96,12 +97,14 @@ For a live-data test, omit `--fixture`. The machine must be able to reach `fred.
 - **Commit/push is rejected:** in Settings → Actions → General, ensure workflow permissions allow read/write. The workflow also requests `contents: write` explicitly. Organization policy can override this.
 - **Instapaper returns 403:** recreate both secrets and make sure the username is the Instapaper username, not necessarily an email address.
 - **Instapaper returns 400:** the URL may be missing or the API rate limit may have been reached. Inspect the job log; credentials are never printed.
+- **FRED returns 403 / too few indicators available:** the keyless graph CSV endpoint is behind bot protection. Create a free key at <https://fredaccount.stlouisfed.org/apikey> and save it as the `FRED_API_KEY` secret so the workflow uses the official API.
 - **Report generation refuses to publish:** more than half of the risk-model weight was unavailable. Re-run later rather than publishing an overly incomplete score.
 - **Schedule did not run:** scheduled workflows run only from the default branch and GitHub may disable schedules after 60 days without repository activity in a public repository. A manual run reactivates the workflow.
 
 ## Data and platform documentation
 
 - FRED series pages and downloads: <https://fred.stlouisfed.org/>
+- FRED API (official, key required): <https://fred.stlouisfed.org/docs/api/fred/>
 - GitHub Pages custom workflows: <https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages>
 - Instapaper Simple API: <https://www.instapaper.com/api/simple>
 - SerpApi Google Flights API: <https://serpapi.com/google-flights-api>

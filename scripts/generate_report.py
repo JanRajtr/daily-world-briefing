@@ -9,6 +9,7 @@ import html
 import io
 import json
 import math
+import os
 import statistics
 import sys
 import time
@@ -23,6 +24,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).parent))
 from profiles import DEFAULT_PROFILE, load_profile
 
+FRED_API = "https://api.stlouisfed.org/fred/series/observations"
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
 USER_AGENT = "daily-world-briefing/1.0 (GitHub Actions; public-data reader)"
 YAHOO_CHART = "https://query2.finance.yahoo.com/v8/finance/chart/{}"
@@ -140,7 +142,74 @@ METRICS = (
 )
 
 
+def fred_api_key() -> str:
+    """Official FRED API key from the FRED_API_KEY env var or a local .fred-api-key file."""
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    if key:
+        return key
+    key_file = Path(__file__).resolve().parents[1] / ".fred-api-key"
+    if key_file.is_file():
+        return key_file.read_text(encoding="utf-8").strip()
+    return ""
+
+
 def fetch_series(series_id: str, retries: int = 3) -> list[tuple[date, float]]:
+    """Fetch one FRED series; uses the official API when a key is configured."""
+    api_key = fred_api_key()
+    if api_key:
+        return _fetch_series_api(series_id, api_key, retries)
+    return _fetch_series_csv(series_id, retries)
+
+
+def _fetch_series_api(series_id: str, api_key: str, retries: int) -> list[tuple[date, float]]:
+    result: list[tuple[date, float]] = []
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode({
+            "series_id": series_id,
+            "api_key": api_key,
+            "file_type": "json",
+            "order_by": "observation_date",
+            "sort_order": "asc",
+            "limit": 100000,
+            "offset": offset,
+        })
+        request = urllib.request.Request(f"{FRED_API}?{query}", headers={"User-Agent": USER_AGENT})
+        payload, last_error = None, None
+        for attempt in range(retries):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    payload = json.loads(response.read())
+                break
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", "replace")[:200]
+                if 400 <= exc.code < 500 and exc.code != 429:
+                    raise RuntimeError(f"Could not fetch {series_id}: FRED API HTTP {exc.code}: {body}")
+                last_error = exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
+            if attempt + 1 < retries:
+                time.sleep(2 ** attempt)
+        if payload is None:
+            raise RuntimeError(f"Could not fetch {series_id}: {last_error}")
+        if "error_code" in payload:
+            raise RuntimeError(f"Could not fetch {series_id}: FRED API error {payload['error_code']}: {payload.get('error_message', '')}")
+        observations = payload.get("observations") or []
+        for observation in observations:
+            raw = observation.get("value", ".")
+            if raw in (None, "", "."):
+                continue
+            result.append((date.fromisoformat(observation["date"]), float(raw)))
+        offset += len(observations)
+        if not observations or offset >= int(payload.get("count", offset)):
+            break
+    if not result:
+        raise RuntimeError(f"Could not fetch {series_id}: FRED API returned no observations")
+    return result
+
+
+def _fetch_series_csv(series_id: str, retries: int = 3) -> list[tuple[date, float]]:
+    """Fallback: keyless graph CSV endpoint; FRED bot protection may answer HTTP 403."""
     request = urllib.request.Request(FRED_CSV.format(series_id), headers={"User-Agent": USER_AGENT})
     last_error = None
     for attempt in range(retries):

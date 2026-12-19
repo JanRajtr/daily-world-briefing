@@ -151,5 +151,72 @@ class GeneratorTests(unittest.TestCase):
                     generator.main()
 
 
+class _FakeResponse:
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class FetchSeriesTests(unittest.TestCase):
+    def test_api_key_comes_from_environment(self):
+        with patch.dict(generator.os.environ, {"FRED_API_KEY": "  secret-key  "}):
+            self.assertEqual(generator.fred_api_key(), "secret-key")
+
+    def test_fetch_series_uses_official_api_when_key_is_set(self):
+        payload = {
+            "count": 3,
+            "observations": [
+                {"date": "2025-01-02", "value": "4.5"},
+                {"date": "2025-01-03", "value": "."},
+                {"date": "2025-01-06", "value": "4.7"},
+            ],
+        }
+        with patch.object(generator, "fred_api_key", return_value="key"), patch(
+            "urllib.request.urlopen", return_value=_FakeResponse(json.dumps(payload).encode())
+        ) as mock_open:
+            rows = generator.fetch_series("DGS10")
+        self.assertEqual(rows, [(date(2025, 1, 2), 4.5), (date(2025, 1, 6), 4.7)])
+        url = mock_open.call_args[0][0].full_url
+        self.assertIn("api.stlouisfed.org", url)
+        self.assertIn("series_id=DGS10", url)
+
+    def test_fetch_series_api_paginates(self):
+        first = {"count": 3, "observations": [{"date": "2025-01-02", "value": "1"}, {"date": "2025-01-03", "value": "2"}]}
+        second = {"count": 3, "observations": [{"date": "2025-01-06", "value": "3"}]}
+        responses = [_FakeResponse(json.dumps(first).encode()), _FakeResponse(json.dumps(second).encode())]
+        with patch.object(generator, "fred_api_key", return_value="key"), patch(
+            "urllib.request.urlopen", side_effect=responses
+        ) as mock_open:
+            rows = generator.fetch_series("DGS2")
+        self.assertEqual([value for _, value in rows], [1.0, 2.0, 3.0])
+        self.assertEqual(mock_open.call_count, 2)
+        self.assertIn("offset=2", mock_open.call_args[0][0].full_url)
+
+    def test_fetch_series_api_error_raises_runtime_error(self):
+        payload = {"error_code": 400, "error_message": "Bad Request. Variable api_key is not set."}
+        with patch.object(generator, "fred_api_key", return_value="key"), patch(
+            "urllib.request.urlopen", return_value=_FakeResponse(json.dumps(payload).encode())
+        ):
+            with self.assertRaisesRegex(RuntimeError, "api_key"):
+                generator.fetch_series("DGS10")
+
+    def test_fetch_series_falls_back_to_csv_without_key(self):
+        csv_text = "observation_date,VIXCLS\n2025-01-02,20.5\n2025-01-03,21.0\n"
+        with patch.object(generator, "fred_api_key", return_value=""), patch(
+            "urllib.request.urlopen", return_value=_FakeResponse(csv_text.encode())
+        ) as mock_open:
+            rows = generator.fetch_series("VIXCLS")
+        self.assertEqual(rows, [(date(2025, 1, 2), 20.5), (date(2025, 1, 3), 21.0)])
+        self.assertIn("fredgraph.csv", mock_open.call_args[0][0].full_url)
+
+
 if __name__ == "__main__":
     unittest.main()
