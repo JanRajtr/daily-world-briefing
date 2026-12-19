@@ -1,42 +1,45 @@
 {
   "date": "2026-12-19",
-  "generated_at": "2026-12-19T14:13:26Z",
+  "generated_at": "2026-12-19T14:31:17Z",
   "market": {
     "date": "2026-12-19",
     "score": 40.87281667611191,
     "label": "Waspada",
-    "generated_at": "2026-12-19T14:13:19Z",
+    "generated_at": "2026-12-19T14:30:47Z",
     "profile": "id-islamic"
   },
   "news": {
     "date": "2026-12-19",
-    "generated_at": "2026-12-19T14:13:26Z",
+    "generated_at": "2026-12-19T14:31:17Z",
     "ai_used": false,
+    "ai_provider": null,
     "model": null,
     "selected_items": 20,
-    "feed_failures": 1,
+    "feed_failures": 2,
     "profile": "id-islamic"
   },
   "daily_content": {
     "models": {
-      "reflection": "groq/compound-mini",
-      "extras": "groq/compound"
+      "reflection": "mistral-medium-latest",
+      "extras": "mistral-medium-latest"
     },
     "reflection": {
       "status": "error",
       "attempts": 1,
-      "reason": "HTTPError: HTTP Error 404: Not Found: The model `groq/compound-mini` does not exist or you do not have access to it.",
+      "provider": "Mistral",
+      "model": "mistral-medium-latest",
+      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
       "max_completion_tokens": 1000,
       "quote": "omitted",
-      "spiritual_teaching": "omitted",
-      "model": "groq/compound-mini"
+      "spiritual_teaching": "omitted"
     },
     "extras": {
       "status": "error",
       "attempts": 1,
-      "reason": "HTTPError: HTTP Error 404: Not Found: The model `groq/compound` does not exist or you do not have access to it.",
-      "max_completion_tokens": 3200,
-      "model": "groq/compound"
+      "provider": "Mistral",
+      "model": "mistral-medium-latest",
+      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
+      "max_completion_tokens": 3200
     }
   },
   "flight_price": {
@@ -53,7 +56,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-19T14:12:06+00:00",
+    "checked_at": "2026-12-19T14:29:36+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "id-islamic"
