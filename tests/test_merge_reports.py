@@ -477,5 +477,67 @@ class SerpApiResearchTests(unittest.TestCase):
         self.assertIn("search_queries", status["extras"])
 
 
+class ConversationsTests(unittest.TestCase):
+    def test_extract_json_from_message_output_entries(self):
+        payload = {"object": "conversation.response", "conversation_id": "conv_x", "outputs": [
+            {"object": "entry", "type": "tool.execution", "name": "web_search"},
+            {"object": "entry", "type": "message.output", "role": "assistant", "model": "mistral-medium-latest", "content": "{\"quote\": null}"},
+        ], "usage": {"prompt_tokens": 780, "completion_tokens": 2, "total_tokens": 782}}
+        self.assertEqual(merger.extract_conversation_json(payload), {"quote": None})
+
+    def test_extract_json_from_chunks_and_fence(self):
+        payload = {"outputs": [
+            {"type": "message.output", "role": "assistant", "content": [{"type": "text", "text": "```json\n{\"a\""}, {"type": "text", "text": ": 1}\n```"}]},
+        ]}
+        self.assertEqual(merger.extract_conversation_json(payload), {"a": 1})
+
+    def test_extract_json_requires_assistant_message(self):
+        with self.assertRaisesRegex(ValueError, "no assistant message"):
+            merger.extract_conversation_json({"outputs": [{"type": "tool.execution", "name": "web_search"}]})
+
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_conversation_request_shape(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({"outputs": [{"type": "message.output", "role": "assistant", "content": "{}"}]}).encode()
+        value = merger.request_mistral_conversation_json("prompt", "key", "mistral-medium-latest", 3200)
+        request = urlopen.call_args.args[0]
+        body = json.loads(request.data)
+        self.assertIn("/v1/conversations", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer key")
+        self.assertEqual(body["model"], "mistral-medium-latest")
+        self.assertEqual(body["tools"], [{"type": "web_search"}])
+        self.assertEqual(body["inputs"], [{"role": "user", "content": "prompt"}])
+        self.assertFalse(body["stream"])
+        self.assertFalse(body["store"])
+        self.assertIn("instructions", body)
+        self.assertEqual(body["completion_args"]["max_tokens"], 3200)
+        self.assertEqual(body["completion_args"]["response_format"], {"type": "json_object"})
+        self.assertEqual(value, {})
+
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_conversation_json_mode_400_retries_without_response_format(self, urlopen):
+        error = urllib.error.HTTPError("https://api.mistral.ai/v1/conversations", 400, "Bad Request", {}, BytesIO(b'{"message":"response_format not supported"}'))
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"outputs":[{"type":"message.output","role":"assistant","content":"{\\"a\\":1}"}]}'
+        urlopen.side_effect = [error, ok]
+        value = merger.request_mistral_conversation_json("prompt", "key", "mistral-medium-latest", 100)
+        self.assertEqual(value, {"a": 1})
+        second_body = json.loads(urlopen.call_args_list[1].args[0].data)
+        self.assertNotIn("response_format", second_body["completion_args"])
+        self.assertEqual(second_body["tools"], [{"type": "web_search"}])
+
+    @patch.object(merger.time, "sleep")
+    @patch.object(merger, "request_mistral_conversation_json")
+    def test_conversations_generator_records_provider_and_retries(self, request, _sleep):
+        request.side_effect = [OSError("temporary outage"), {"quote": None}]
+        call = merger.conversations_generator("key", "mistral-medium-latest")
+        value, status = call("reflection", "prompt", 1000)
+        self.assertEqual(value, {"quote": None})
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["provider"], "Mistral conversations")
+        self.assertEqual(status["model"], "mistral-medium-latest")
+
+
 if __name__ == "__main__":
     unittest.main()

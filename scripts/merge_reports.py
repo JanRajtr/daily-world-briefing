@@ -28,6 +28,7 @@ CALENDAR_URL = "https://svatkyapi.netlify.app/api/day"
 CNB_URL = "https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/denni_kurz.xml"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
+MISTRAL_CONVERSATIONS_URL = "https://api.mistral.ai/v1/conversations"
 SERPAPI_URL = "https://serpapi.com/search.json"
 GROQ_TPM_COOLDOWN = 65.0
 GROQ_REQUEST_SPACING = 65.0
@@ -353,7 +354,11 @@ def extract_mistral_json(payload: dict) -> dict:
                     texts.append(_content_text(entry["content"]))
     if not texts:
         raise ValueError("Mistral response contains no assistant content")
-    raw = texts[-1].strip()
+    return _parse_json_object_text(texts[-1])
+
+
+def _parse_json_object_text(raw: str) -> dict:
+    raw = raw.strip()
     if raw.startswith("```"):
         raw = raw.split("\n", 1)[1] if "\n" in raw else ""
         if raw.rstrip().endswith("```"):
@@ -363,6 +368,54 @@ def extract_mistral_json(payload: dict) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Mistral response is not a JSON object")
     return value
+
+
+def extract_conversation_json(payload: dict) -> dict:
+    """Parse the JSON object from a Mistral Conversations API response.
+
+    outputs[] holds tool.execution entries plus the final message.output
+    entries; the assistant answer is the last message.output content.
+    """
+    outputs = payload.get("outputs") or []
+    texts = []
+    for entry in outputs:
+        if isinstance(entry, dict) and entry.get("type") == "message.output" and entry.get("content"):
+            texts.append(_content_text(entry["content"]))
+    if not texts:
+        for entry in outputs:
+            if isinstance(entry, dict) and entry.get("content"):
+                texts.append(_content_text(entry["content"]))
+    if not texts:
+        raise ValueError("Mistral conversation returned no assistant message")
+    return _parse_json_object_text(texts[-1])
+
+
+def request_mistral_conversation_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, json_mode: bool = True) -> dict:
+    """Native Mistral web search via the Conversations API (paid plans)."""
+    completion_args = {"temperature": 0, "max_tokens": max_completion_tokens}
+    if json_mode:
+        completion_args["response_format"] = {"type": "json_object"}
+    body = {
+        "model": model,
+        "instructions": "You are an exact researcher and translator. Follow the requested output language and omit anything without a verifiable direct web source.",
+        "inputs": [{"role": "user", "content": prompt}],
+        "tools": [{"type": "web_search"}],
+        "stream": False,
+        "store": False,
+        "completion_args": completion_args,
+    }
+    request = urllib.request.Request(MISTRAL_CONVERSATIONS_URL, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "daily-world-briefing/1.0",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            result = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        if json_mode and exc.code == 400:
+            print("Mistral conversations rejected JSON mode; retrying without response_format", file=sys.stderr)
+            return request_mistral_conversation_json(prompt, api_key, model, max_completion_tokens, json_mode=False)
+        raise
+    return extract_conversation_json(result)
 
 
 def request_mistral_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, json_mode: bool = True, web_search: bool = True) -> dict:
@@ -496,12 +549,19 @@ def generate_with_retries(label: str, prompt: str, api_key: str, model: str, max
     return {}, {"status": "error", "attempts": attempts, "reason": last_error, "max_completion_tokens": max_completion_tokens}
 
 
-def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3, web_search: bool = True) -> tuple[dict, dict]:
+def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3, web_search: bool = True, endpoint: str = "chat") -> tuple[dict, dict]:
+    if endpoint == "conversations":
+        request_fn = request_mistral_conversation_json
+        provider = "Mistral conversations"
+    else:
+        def request_fn(p, k, m, t):
+            return request_mistral_json(p, k, m, t, web_search=web_search)
+        provider = "Mistral"
     last_error = "unknown error"
     for attempt in range(1, attempts + 1):
         try:
-            value = request_mistral_json(prompt, api_key, model, max_completion_tokens, web_search=web_search)
-            return value, {"status": "ok", "attempts": attempt, "provider": "Mistral", "model": model, "max_completion_tokens": max_completion_tokens}
+            value = request_fn(prompt, api_key, model, max_completion_tokens)
+            return value, {"status": "ok", "attempts": attempt, "provider": provider, "model": model, "max_completion_tokens": max_completion_tokens}
         except (OSError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
             reason = f"{type(error).__name__}: {error}"
             if isinstance(error, urllib.error.HTTPError):
@@ -515,10 +575,10 @@ def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: 
                 except (OSError, TypeError, ValueError, json.JSONDecodeError):
                     pass
             last_error = reason
-            print(f"Mistral {label} attempt {attempt}/{attempts} failed: {last_error}", file=sys.stderr)
+            print(f"{provider} {label} attempt {attempt}/{attempts} failed: {last_error}", file=sys.stderr)
             retryable = not isinstance(error, urllib.error.HTTPError) or error.code in (408, 409, 429) or 500 <= error.code < 600
             if not retryable or attempt == attempts:
-                return {}, {"status": "error", "attempts": attempt, "provider": "Mistral", "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
+                return {}, {"status": "error", "attempts": attempt, "provider": provider, "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
             delay = 5.0 * 2 ** (attempt - 1)
             if isinstance(error, urllib.error.HTTPError) and error.headers:
                 retry_after = error.headers.get("Retry-After")
@@ -527,9 +587,9 @@ def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: 
                         delay = max(delay, float(retry_after))
                     except ValueError:
                         pass
-            print(f"Mistral {label} retrying in {delay:g} seconds", file=sys.stderr)
+            print(f"{provider} {label} retrying in {delay:g} seconds", file=sys.stderr)
             time.sleep(delay)
-    return {}, {"status": "error", "attempts": attempts, "provider": "Mistral", "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
+    return {}, {"status": "error", "attempts": attempts, "provider": provider, "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
 
 
 def groq_generator(api_key: str, model: str, web_search: bool = True):
@@ -546,6 +606,13 @@ def mistral_generator(api_key: str, model: str, web_search: bool = True):
     """Wrap the Mistral path as a (label, prompt, max_tokens) -> (dict, status) callable."""
     def call(label, prompt, max_completion_tokens):
         return generate_mistral_with_retries(label, prompt, api_key, model, max_completion_tokens, web_search=web_search)
+    return call
+
+
+def conversations_generator(api_key: str, model: str):
+    """Native Mistral web search via the Conversations API (paid plans)."""
+    def call(label, prompt, max_completion_tokens):
+        return generate_mistral_with_retries(label, prompt, api_key, model, max_completion_tokens, endpoint="conversations")
     return call
 
 
@@ -919,21 +986,37 @@ def main() -> None:
         groq_key = os.environ.get("GROQ_API_KEY", "")
         mistral_key = os.environ.get("MISTRAL_API_KEY", "").strip()
         serpapi_key = os.environ.get("SERPAPI_API_KEY", "").strip()
-        if serpapi_key and (mistral_key or groq_key):
-            def search(query):
-                return serpapi_search(query, serpapi_key)
-            if mistral_key:
-                mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
-                mistral_reflection_model = os.environ.get("MISTRAL_REFLECTION_MODEL", "").strip() or mistral_model
-                reflection_call = mistral_generator(mistral_key, mistral_reflection_model, web_search=False)
-                extras_call = mistral_generator(mistral_key, mistral_model, web_search=False)
-            else:
-                model = os.environ.get("GROQ_WEB_MODEL", "").strip() or "llama-3.3-70b-versatile"
-                reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "").strip() or model
-                reflection_call = groq_generator(groq_key, reflection_model, web_search=False)
-                extras_call = groq_generator(groq_key, model, web_search=False)
-            daily_content, generation = generate_researched_daily_content(market_meta["date"], profile, search, reflection_call, extras_call)
-        else:
+        mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
+        mistral_reflection_model = os.environ.get("MISTRAL_REFLECTION_MODEL", "").strip() or mistral_model
+        groq_model = os.environ.get("GROQ_WEB_MODEL", "").strip() or "llama-3.3-70b-versatile"
+        groq_reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "").strip() or groq_model
+        generation = None
+        if mistral_key:
+            # 1) native web search via the Mistral Conversations API (paid plans)
+            daily_content, generation = generate_daily_content_with(
+                market_meta["date"],
+                conversations_generator(mistral_key, mistral_reflection_model),
+                conversations_generator(mistral_key, mistral_model),
+                profile,
+            )
+            native_ok = generation["reflection"]["status"] == "ok" or generation["extras"]["status"] == "ok"
+            if not native_ok and serpapi_key:
+                print("Mistral native web search unavailable; falling back to SerpApi-driven research", file=sys.stderr)
+                daily_content, generation = generate_researched_daily_content(
+                    market_meta["date"], profile,
+                    lambda query: serpapi_search(query, serpapi_key),
+                    mistral_generator(mistral_key, mistral_reflection_model, web_search=False),
+                    mistral_generator(mistral_key, mistral_model, web_search=False),
+                )
+        elif serpapi_key and groq_key:
+            # 2) SerpApi-driven research with a plain Groq chat model
+            daily_content, generation = generate_researched_daily_content(
+                market_meta["date"], profile,
+                lambda query: serpapi_search(query, serpapi_key),
+                groq_generator(groq_key, groq_reflection_model, web_search=False),
+                groq_generator(groq_key, groq_model, web_search=False),
+            )
+        if generation is None:
             missing = []
             if not serpapi_key:
                 missing.append("SERPAPI_API_KEY")
