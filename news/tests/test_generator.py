@@ -249,6 +249,18 @@ class MistralFallbackTests(unittest.TestCase):
         self.assertIsNone(provider)
         self.assertEqual([provider for provider, _ in errors], ["groq", "mistral"])
 
+    def test_optimist_daily_feed_is_configured_and_parses(self):
+        source = next(s for s in generator.SOURCES if "optimistdaily.com" in s.url)
+        self.assertEqual(source.default_section, "world")
+        self.assertEqual(source.source_type, "independent-news")
+        payload = b'''<rss version="2.0"><channel><item><title>UK students push fossil fuel recruitment off campus</title>
+        <link>https://www.optimistdaily.com/2026/12/example/</link><pubDate>Fri, 18 Dec 2026 10:00:00 GMT</pubDate>
+        <description>Students across the UK are pushing universities to cut ties with fossil fuel recruiters.</description></item></channel></rss>'''
+        items = generator.parse_feed(source, payload, date(2026, 12, 19))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].section, "world")
+        self.assertEqual(items[0].source, "The Optimist Daily")
+
     def test_classify_ai_error_marks_401(self):
         error = urllib.error.HTTPError("https://x", 401, "Unauthorized", {}, None)
         self.assertIn("HTTP 401", generator.classify_ai_error("mistral", error))

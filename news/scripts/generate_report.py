@@ -51,6 +51,7 @@ SOURCES = (
     Source("iROZHLAS — svět", "https://www.irozhlas.cz/rss/irozhlas/section/zpravy-svet", "world", "independent-news", "Global"),
     Source("BBC News — world", "https://feeds.bbci.co.uk/news/world/rss.xml", "world", "independent-news", "Global"),
     Source("Al Jazeera English", "https://www.aljazeera.com/xml/rss/all.xml", "world", "independent-news", "Global"),
+    Source("The Optimist Daily", "https://www.optimistdaily.com/feed/", "world", "independent-news", "Global", tier=2),
     Source("iROZHLAS — věda a technologie", "https://www.irozhlas.cz/rss/irozhlas/section/veda-technologie", "science", "independent-news", "Czechia", tags=("science", "technology")),
     Source("European Central Bank", "https://www.ecb.europa.eu/rss/press.html", "economy", "official", "Europe", tags=("ECB", "rates", "euro")),
     Source("IMF", "https://news.google.com/rss/search?q=site%3Aimf.org%2Fen%2FNews+when%3A4d&hl=en&gl=US&ceid=US%3Aen", "economy", "official", "Global", tags=("macro", "trade")),
