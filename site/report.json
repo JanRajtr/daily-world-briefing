@@ -1,16 +1,16 @@
 {
   "date": "2026-12-19",
-  "generated_at": "2026-12-19T14:27:21Z",
+  "generated_at": "2026-12-19T14:41:58Z",
   "market": {
     "date": "2026-12-19",
     "score": 40.87281667611191,
     "label": "Obez\u0159etn\u00e9",
-    "generated_at": "2026-12-19T14:26:58Z",
+    "generated_at": "2026-12-19T14:41:37Z",
     "profile": "cs-buddhist"
   },
   "news": {
     "date": "2026-12-19",
-    "generated_at": "2026-12-19T14:27:21Z",
+    "generated_at": "2026-12-19T14:41:58Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -24,23 +24,44 @@
       "extras": "mistral-medium-latest"
     },
     "reflection": {
-      "status": "error",
+      "status": "ok",
       "attempts": 1,
       "provider": "Mistral",
       "model": "mistral-medium-latest",
-      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
       "max_completion_tokens": 1000,
       "quote": "omitted",
-      "spiritual_teaching": "omitted",
-      "buddhist_teaching": "omitted"
+      "spiritual_teaching": "present",
+      "buddhist_teaching": "present",
+      "search_queries": {
+        "quote": "famous historical quote \"December 19\" OR \"quote of the day\" December 19",
+        "teaching": "buddhist teaching quote site:plumvillage.org OR site:dalailama.com OR site:buddhanet.net"
+      },
+      "search_results": {
+        "quote": 8,
+        "teaching": 8
+      },
+      "dropped_unsourced": [
+        "url='https://www.buddhanet.net/e-learning/buddhism/dp10/'"
+      ]
     },
     "extras": {
-      "status": "error",
+      "status": "ok",
       "attempts": 1,
       "provider": "Mistral",
       "model": "mistral-medium-latest",
-      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
-      "max_completion_tokens": 3200
+      "max_completion_tokens": 3200,
+      "search_queries": {
+        "meals": "healthy easy recipes breakfast lunch dinner snack single serving",
+        "longevity_tip": "healthy aging tips site:nih.gov OR site:harvard.edu OR site:who.int",
+        "markets": "global stock market news today bitcoin ASML Novartis ETF",
+        "cultural_note": "\"on this day\" December 19 Czech history"
+      },
+      "search_results": {
+        "meals": 7,
+        "longevity_tip": 8,
+        "markets": 8,
+        "cultural_note": 8
+      }
     }
   },
   "flight_price": {
@@ -58,7 +79,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-19T14:29:36+00:00",
+    "checked_at": "2026-12-19T14:44:30+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "cs-buddhist"

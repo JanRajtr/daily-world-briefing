@@ -1,46 +1,26 @@
 {
   "date": "2026-12-19",
-  "generated_at": "2026-12-19T14:31:17Z",
+  "generated_at": "2026-12-19T14:46:20Z",
   "market": {
     "date": "2026-12-19",
     "score": 40.87281667611191,
     "label": "Waspada",
-    "generated_at": "2026-12-19T14:30:47Z",
+    "generated_at": "2026-12-19T14:45:42Z",
     "profile": "id-islamic"
   },
   "news": {
     "date": "2026-12-19",
-    "generated_at": "2026-12-19T14:31:17Z",
-    "ai_used": false,
-    "ai_provider": null,
-    "model": null,
+    "generated_at": "2026-12-19T14:46:20Z",
+    "ai_used": true,
+    "ai_provider": "mistral",
+    "model": "mistral-medium-latest",
     "selected_items": 20,
-    "feed_failures": 2,
+    "feed_failures": 0,
     "profile": "id-islamic"
   },
   "daily_content": {
-    "models": {
-      "reflection": "mistral-medium-latest",
-      "extras": "mistral-medium-latest"
-    },
-    "reflection": {
-      "status": "error",
-      "attempts": 1,
-      "provider": "Mistral",
-      "model": "mistral-medium-latest",
-      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
-      "max_completion_tokens": 1000,
-      "quote": "omitted",
-      "spiritual_teaching": "omitted"
-    },
-    "extras": {
-      "status": "error",
-      "attempts": 1,
-      "provider": "Mistral",
-      "model": "mistral-medium-latest",
-      "reason": "HTTPError: HTTP Error 400: Bad Request: WebSearchTool connector is not supported",
-      "max_completion_tokens": 3200
-    }
+    "status": "error",
+    "reason": "SERPAPI_API_KEY not configured; web research omitted"
   },
   "flight_price": {
     "status": "reused",
@@ -56,7 +36,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-19T14:29:36+00:00",
+    "checked_at": "2026-12-19T14:44:30+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "id-islamic"
