@@ -292,8 +292,11 @@ def validate_daily_content(content: dict, profile=None) -> dict:
     return clean
 
 
-def request_groq_json(prompt: str, api_key: str, model: str, max_completion_tokens: int) -> tuple[dict, dict]:
-    payload = json.dumps({"model": model, "temperature": 0, "max_completion_tokens": max_completion_tokens, "response_format": {"type": "json_object"}, "compound_custom": {"tools": {"enabled_tools": ["web_search"]}}, "messages": [{"role": "system", "content": "You are an exact researcher and translator. Follow the requested output language and omit anything without a verifiable direct web source."}, {"role": "user", "content": prompt}]}).encode()
+def request_groq_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, web_search: bool = True) -> tuple[dict, dict]:
+    body = {"model": model, "temperature": 0, "max_completion_tokens": max_completion_tokens, "response_format": {"type": "json_object"}, "messages": [{"role": "system", "content": "You are an exact researcher and translator. Follow the requested output language and omit anything without a verifiable direct web source."}, {"role": "user", "content": prompt}]}
+    if web_search:
+        body["compound_custom"] = {"tools": {"enabled_tools": ["web_search"]}}
+    payload = json.dumps(body).encode()
     request = urllib.request.Request(GROQ_URL, data=payload, method="POST", headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "daily-world-briefing/1.0"})
     with urllib.request.urlopen(request, timeout=90) as response:
         result = json.loads(response.read())
@@ -362,17 +365,18 @@ def extract_mistral_json(payload: dict) -> dict:
     return value
 
 
-def request_mistral_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, json_mode: bool = True) -> dict:
+def request_mistral_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, json_mode: bool = True, web_search: bool = True) -> dict:
     body = {
         "model": model,
         "temperature": 0,
         "max_tokens": max_completion_tokens,
-        "tools": [{"type": "web_search"}],
         "messages": [
             {"role": "system", "content": "You are an exact researcher and translator. Follow the requested output language and omit anything without a verifiable direct web source."},
             {"role": "user", "content": prompt},
         ],
     }
+    if web_search:
+        body["tools"] = [{"type": "web_search"}]
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     request = urllib.request.Request(MISTRAL_URL, data=json.dumps(body).encode(), method="POST", headers={
@@ -384,7 +388,7 @@ def request_mistral_json(prompt: str, api_key: str, model: str, max_completion_t
     except urllib.error.HTTPError as exc:
         if json_mode and exc.code == 400:
             print("Mistral rejected JSON mode together with tools; retrying without response_format", file=sys.stderr)
-            return request_mistral_json(prompt, api_key, model, max_completion_tokens, json_mode=False)
+            return request_mistral_json(prompt, api_key, model, max_completion_tokens, json_mode=False, web_search=web_search)
         raise
     return extract_mistral_json(result)
 
@@ -459,11 +463,11 @@ def groq_error_reason(error: BaseException) -> str:
     return reason
 
 
-def generate_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3) -> tuple[dict, dict]:
+def generate_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3, web_search: bool = True) -> tuple[dict, dict]:
     last_error = "unknown error"
     for attempt in range(1, attempts + 1):
         try:
-            value, rate_limit = request_groq_json(prompt, api_key, model, max_completion_tokens)
+            value, rate_limit = request_groq_json(prompt, api_key, model, max_completion_tokens, web_search=web_search)
             status = {"status": "ok", "attempts": attempt, "max_completion_tokens": max_completion_tokens}
             status.update({key: value for key, value in rate_limit.items() if value})
             return value, status
@@ -492,11 +496,11 @@ def generate_with_retries(label: str, prompt: str, api_key: str, model: str, max
     return {}, {"status": "error", "attempts": attempts, "reason": last_error, "max_completion_tokens": max_completion_tokens}
 
 
-def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3) -> tuple[dict, dict]:
+def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3, web_search: bool = True) -> tuple[dict, dict]:
     last_error = "unknown error"
     for attempt in range(1, attempts + 1):
         try:
-            value = request_mistral_json(prompt, api_key, model, max_completion_tokens)
+            value = request_mistral_json(prompt, api_key, model, max_completion_tokens, web_search=web_search)
             return value, {"status": "ok", "attempts": attempt, "provider": "Mistral", "model": model, "max_completion_tokens": max_completion_tokens}
         except (OSError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
             reason = f"{type(error).__name__}: {error}"
@@ -528,39 +532,37 @@ def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: 
     return {}, {"status": "error", "attempts": attempts, "provider": "Mistral", "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
 
 
-def groq_generator(api_key: str, model: str):
-    """Wrap the legacy Groq path as a (label, prompt, max_tokens) -> (dict, status) callable."""
+def groq_generator(api_key: str, model: str, web_search: bool = True):
+    """Wrap the Groq path as a (label, prompt, max_tokens) -> (dict, status) callable."""
     def call(label, prompt, max_completion_tokens):
-        value, status = generate_with_retries(label, prompt, api_key, model, max_completion_tokens)
+        value, status = generate_with_retries(label, prompt, api_key, model, max_completion_tokens, web_search=web_search)
         status.setdefault("provider", "Groq")
         status.setdefault("model", model)
         return value, status
     return call
 
 
-def mistral_generator(api_key: str, model: str):
+def mistral_generator(api_key: str, model: str, web_search: bool = True):
     """Wrap the Mistral path as a (label, prompt, max_tokens) -> (dict, status) callable."""
     def call(label, prompt, max_completion_tokens):
-        return generate_mistral_with_retries(label, prompt, api_key, model, max_completion_tokens)
+        return generate_mistral_with_retries(label, prompt, api_key, model, max_completion_tokens, web_search=web_search)
     return call
 
 
-def generate_daily_content_with(report_date: str, reflection_call, extras_call, profile=None) -> tuple[dict, dict]:
-    profile = profile or load_profile()
+def build_reflection_prompt(report_date: str, profile) -> str:
     if profile["tradition"] == "islam":
-        reflection_prompt = f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid. Temukan (1) kutipan sejarah yang dapat diverifikasi dan (2) ajaran Islam yang konkret dan dapat diverifikasi dalam Bahasa Indonesia. Untuk ajaran Islam, utamakan ayat Al-Qur'an dengan rujukan surah/ayat dan terjemahan resmi Kementerian Agama RI, atau hadis sahih dengan koleksi dan nomor yang jelas. Jangan menciptakan atau memparafrasekan seolah-olah itu wahyu. Setiap item wajib memiliki teks, author, work, dan URL sumber langsung; jika tidak dapat diverifikasi, gunakan null. Skema: {{"quote":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"spiritual_teaching":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}.'''
-    else:
-        reflection_prompt = f'''Pro den {report_date} použij webové vyhledávání a vrať pouze platný JSON. Najdi (1) ověřitelný historický citát a (2) skutečné, konkrétní učení buddhistického učitele nebo badatele. Vše věrně přelož nebo shrň do češtiny; nic nevymýšlej. Každá položka musí mít autora, dílo nebo kontext a přímý webový zdroj. Pokud položku neověříš, vrať null. Schéma: {{"quote":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"spiritual_teaching":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}.'''
-    extras_prompt = f'''Pro den {report_date} použij webové vyhledávání a vrať pouze platný JSON. Najdi: (1) čtyři zdravé recepty pro jednoho dospělého dostupné v Česku, (2) praktické doporučení pro zdravé stárnutí z autoritativního zdravotnického zdroje, (3) dnešní či bezprostředně nadcházející události relevantní pro portfolio a makroekonomiku, (4) vysvětlení pouze skutečně neobvyklých dnešních pohybů sledovaných trhů a (5) kvalitní českou kulturní nebo historickou poznámku vztahující se k datu. Sledované nástroje a témata jsou SPYI, SPYL, SEC0, XNAS, QUTM, EGLN/XAU, XAIX, IWMO, ZPRV, NVS, NW0/CSG, ASME/ASML, BTC a ADA. Vše věrně přelož nebo shrň do češtiny; nic nevymýšlej. Každá položka musí mít přímý webový zdroj. Pokud některou část nenajdeš, neověříš nebo není relevantní, vrať null či prázdné pole.
-Schéma: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"úplný recept s množstvím a časy","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"organizace nebo autor","work":"název stránky","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"instituce nebo autor","work":"název stránky","url":"https://..."}}|null}}. Pole meal musí být v pořadí Breakfast, Lunch, Snack, Dinner.'''
+        return f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid. Temukan (1) kutipan sejarah yang dapat diverifikasi dan (2) ajaran Islam yang konkret dan dapat diverifikasi dalam Bahasa Indonesia. Untuk ajaran Islam, utamakan ayat Al-Qur'an dengan rujukan surah/ayat dan terjemahan resmi Kementerian Agama RI, atau hadis sahih dengan koleksi dan nomor yang jelas. Jangan menciptakan atau memparafrasekan seolah-olah itu wahyu. Setiap item wajib memiliki teks, author, work, dan URL sumber langsung; jika tidak dapat diverifikasi, gunakan null. Skema: {{"quote":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"spiritual_teaching":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}.'''
+    return f'''Pro den {report_date} použij webové vyhledávání a vrať pouze platný JSON. Najdi (1) ověřitelný historický citát a (2) skutečné, konkrétní učení buddhistického učitele nebo badatele. Vše věrně přelož nebo shrň do češtiny; nic nevymýšlej. Každá položka musí mít autora, dílo nebo kontext a přímý webový zdroj. Pokud položku neověříš, vrať null. Schéma: {{"quote":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"spiritual_teaching":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}.'''
+
+
+def build_extras_prompt(report_date: str, profile) -> str:
     if profile["language"] == "id":
-        extras_prompt = f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid dalam Bahasa Indonesia. Temukan empat resep sehat untuk satu orang dewasa dengan bahan yang tersedia di Ceko; saran praktis penuaan sehat dari sumber kesehatan berwenang; peristiwa portofolio dan makroekonomi hari ini atau segera; penjelasan hanya untuk pergerakan pasar yang benar-benar luar biasa; serta catatan budaya atau sejarah Ceko yang berkaitan dengan tanggal ini. Jangan menciptakan fakta. Setiap item wajib memiliki URL sumber langsung; gunakan null atau array kosong jika tidak terverifikasi. Instrumen: SPYI, SPYL, SEC0, XNAS, QUTM, EGLN/XAU, XAIX, IWMO, ZPRV, NVS, NW0/CSG, ASME/ASML, BTC, ADA. Skema: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"resep lengkap dengan jumlah dan waktu","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}. Urutan meal wajib Breakfast, Lunch, Snack, Dinner.'''
-    reflection, reflection_status = reflection_call("reflection", reflection_prompt, 1000)
-    spacing = max(GROQ_REQUEST_SPACING, reflection_status.get("reset_tokens_seconds", 0) + 0.5)
-    print(f"Waiting {spacing:g} seconds before extras", file=sys.stderr)
-    time.sleep(spacing)
-    extras, extras_status = extras_call("extras", extras_prompt, 3200)
-    content = validate_daily_content({**extras, **reflection}, profile)
+        return f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid dalam Bahasa Indonesia. Temukan empat resep sehat untuk satu orang dewasa dengan bahan yang tersedia di Ceko; saran praktis penuaan sehat dari sumber kesehatan berwenang; peristiwa portofolio dan makroekonomi hari ini atau segera; penjelasan hanya untuk pergerakan pasar yang benar-benar luar biasa; serta catatan budaya atau sejarah Ceko yang berkaitan dengan tanggal ini. Jangan menciptakan fakta. Setiap item wajib memiliki URL sumber langsung; gunakan null atau array kosong jika tidak terverifikasi. Instrumen: SPYI, SPYL, SEC0, XNAS, QUTM, EGLN/XAU, XAIX, IWMO, ZPRV, NVS, NW0/CSG, ASME/ASML, BTC, ADA. Skema: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"resep lengkap dengan jumlah dan waktu","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}. Urutan meal wajib Breakfast, Lunch, Snack, Dinner.'''
+    return f'''Pro den {report_date} použij webové vyhledávání a vrať pouze platný JSON. Najdi: (1) čtyři zdravé recepty pro jednoho dospělého dostupné v Česku, (2) praktické doporučení pro zdravé stárnutí z autoritativního zdravotnického zdroje, (3) dnešní či bezprostředně nadcházející události relevantní pro portfolio a makroekonomiku, (4) vysvětlení pouze skutečně neobvyklých dnešních pohybů sledovaných trhů a (5) kvalitní českou kulturní nebo historickou poznámku vztahující se k datu. Sledované nástroje a témata jsou SPYI, SPYL, SEC0, XNAS, QUTM, EGLN/XAU, XAIX, IWMO, ZPRV, NVS, NW0/CSG, ASME/ASML, BTC a ADA. Vše věrně přelož nebo shrň do češtiny; nic nevymýšlej. Každá položka musí mít přímý webový zdroj. Pokud některou část nenajdeš, neověříš nebo není relevantní, vrať null či prázdné pole.
+Schéma: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"úplný recept s množstvím a časy","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"organizace nebo autor","work":"název stránky","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"instituce nebo autor","work":"název stránky","url":"https://..."}}|null}}. Pole meal musí být v pořadí Breakfast, Lunch, Snack, Dinner.'''
+
+
+def decorate_reflection_status(content: dict, reflection_status: dict, profile) -> None:
     reflection_status["quote"] = "present" if content.get("quote") else "omitted"
     teaching = content.get("spiritual_teaching") or content.get("buddhist_teaching")
     reflection_status["spiritual_teaching"] = "present" if teaching else "omitted"
@@ -571,6 +573,168 @@ Schéma: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe
         reflection_status["spiritual_teaching_reason"] = f"{provider} returned no teaching with text, author, work, and a valid source URL"
         if profile["tradition"] == "buddhism":
             reflection_status["buddhist_teaching_reason"] = reflection_status["spiritual_teaching_reason"]
+
+
+def generate_daily_content_with(report_date: str, reflection_call, extras_call, profile=None) -> tuple[dict, dict]:
+    """Legacy path: the model performs its own (Compound-style) web search."""
+    profile = profile or load_profile()
+    reflection, reflection_status = reflection_call("reflection", build_reflection_prompt(report_date, profile), 1000)
+    spacing = max(GROQ_REQUEST_SPACING, reflection_status.get("reset_tokens_seconds", 0) + 0.5)
+    print(f"Waiting {spacing:g} seconds before extras", file=sys.stderr)
+    time.sleep(spacing)
+    extras, extras_status = extras_call("extras", build_extras_prompt(report_date, profile), 3200)
+    content = validate_daily_content({**extras, **reflection}, profile)
+    decorate_reflection_status(content, reflection_status, profile)
+    return content, {
+        "models": {"reflection": reflection_status.get("model"), "extras": extras_status.get("model")},
+        "reflection": reflection_status,
+        "extras": extras_status,
+    }
+
+
+MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def serpapi_search(query: str, api_key: str, num: int = 8) -> list[dict]:
+    """One SerpApi Google web search; returns [{'title', 'link', 'snippet'}] with direct URLs."""
+    params = urllib.parse.urlencode({"engine": "google", "q": query, "api_key": api_key, "num": num, "hl": "en", "gl": "us"})
+    request = urllib.request.Request(f"{SERPAPI_URL}?{params}", headers={"User-Agent": "daily-world-briefing/1.0"})
+    with urllib.request.urlopen(request, timeout=45) as response:
+        payload = json.loads(response.read())
+    if payload.get("error"):
+        raise ValueError(str(payload["error"]))
+    results = []
+    for item in payload.get("organic_results", []):
+        if not isinstance(item, dict):
+            continue
+        link = str(item.get("link", "")).strip()
+        if not link.startswith(("https://", "http://")):
+            continue
+        results.append({"title": str(item.get("title", "")).strip(), "link": link, "snippet": str(item.get("snippet", "")).strip()})
+        if len(results) >= num:
+            break
+    if not results:
+        raise ValueError(f"SerpApi returned no usable organic results for {query!r}")
+    return results
+
+
+def research_queries(report_date: str, profile) -> dict[str, str]:
+    """One SerpApi query per content part; keys match the prompt sections."""
+    day = date.fromisoformat(report_date)
+    month_day = f"{MONTH_NAMES[day.month - 1]} {day.day}"
+    queries = {
+        "quote": f"famous historical quote \"{month_day}\" OR \"quote of the day\" {month_day}",
+        "meals": "healthy easy recipes breakfast lunch dinner snack single serving",
+        "longevity_tip": "healthy aging tips site:nih.gov OR site:harvard.edu OR site:who.int",
+        "markets": "global stock market news today bitcoin ASML Novartis ETF",
+        "cultural_note": f"\"on this day\" {month_day} Czech history",
+    }
+    if profile["tradition"] == "islam":
+        queries["teaching"] = "Quran verse patience site:quran.com OR sahih hadith kindness site:sunnah.com"
+    else:
+        queries["teaching"] = "buddhist teaching quote site:plumvillage.org OR site:dalailama.com OR site:buddhanet.net"
+    return queries
+
+
+def _norm_url(url: str) -> str:
+    return url.strip().rstrip("/").lower().replace("http://", "https://", 1)
+
+
+def format_results(results: list[dict]) -> str:
+    return "\n".join(f"[{i}] {r['title']}\nURL: {r['link']}\nSnippet: {r['snippet']}" for i, r in enumerate(results, 1))
+
+
+RESEARCH_PART_LABELS = {
+    "cs": {"quote": "Citát", "teaching": "Učení", "meals": "Recepty", "longevity_tip": "Tip pro zdravé stárnutí", "markets": "Trhy a portfolio", "cultural_note": "Kulturní poznámka"},
+    "id": {"quote": "Kutipan", "teaching": "Ajaran", "meals": "Resep", "longevity_tip": "Tips penuaan sehat", "markets": "Pasar dan portofolio", "cultural_note": "Catatan budaya"},
+}
+
+
+def build_research_block(results_by_part: dict[str, list[dict]], profile) -> str:
+    """Format the supplied search results plus the only-these-sources rule."""
+    if profile["language"] == "id":
+        header = "PENTING: Pencarian web sudah dilakukan dan hasilnya ada di bawah. Gunakan HANYA sumber dan URL yang tercantum; jangan mengarang fakta atau URL. Jika suatu bagian tidak memiliki hasil, kembalikan null untuk bagian itu."
+        empty = "(tidak ada hasil)"
+    else:
+        header = "DŮLEŽITÉ: Webové vyhledávání již proběhlo a jeho skutečné výsledky jsou níže. Použij POUZE uvedené zdroje a URL; nic nevymýšlej. Pokud část nemá žádné výsledky, vrať pro ni null."
+        empty = "(žádné výsledky)"
+    labels = RESEARCH_PART_LABELS.get(profile["language"], RESEARCH_PART_LABELS["cs"])
+    parts = []
+    for part, results in results_by_part.items():
+        body = format_results(results) if results else empty
+        parts.append(f"=== {labels.get(part, part)} ===\n{body}")
+    return header + "\n\n" + "\n\n".join(parts)
+
+
+def filter_to_supplied_sources(content: dict, links_by_part: dict[str, set], profile) -> tuple[dict, list[str]]:
+    """Drop produced items whose source URL was not among the supplied search results."""
+    dropped: list[str] = []
+
+    def keep(item: dict, url_field: str, links: set) -> bool:
+        url = _norm_url(str(item.get(url_field, "")))
+        if url and url in links:
+            return True
+        dropped.append(f"{url_field}={item.get(url_field, '')!r}")
+        return False
+
+    out = dict(content)
+    for key, part in (("quote", "quote"), ("buddhist_teaching", "teaching"), ("spiritual_teaching", "teaching"), ("longevity_tip", "longevity_tip"), ("cultural_note", "cultural_note")):
+        item = out.get(key)
+        if isinstance(item, dict) and not keep(item, "url", links_by_part.get(part, set())):
+            out.pop(key, None)
+    for key in ("portfolio_events", "market_explanations"):
+        values = out.get(key)
+        if isinstance(values, list):
+            kept = [v for v in values if isinstance(v, dict) and keep(v, "url", links_by_part.get("markets", set()))]
+            if kept:
+                out[key] = kept
+            else:
+                out.pop(key, None)
+    meals = out.get("meals")
+    if isinstance(meals, list):
+        out["meals"] = [m for m in meals if isinstance(m, dict) and keep(m, "source_url", links_by_part.get("meals", set()))]
+    return out, dropped
+
+
+def generate_researched_daily_content(report_date: str, profile, search, reflection_call, extras_call) -> tuple[dict, dict]:
+    """SerpApi-driven research: search first, then the model composes only from supplied results."""
+    profile = profile or load_profile()
+    queries = research_queries(report_date, profile)
+    results_by_part: dict[str, list[dict]] = {}
+    search_errors: list[str] = []
+    for part, query in queries.items():
+        try:
+            results_by_part[part] = search(query)
+        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            results_by_part[part] = []
+            search_errors.append(f"{part}: {type(error).__name__}: {error}")
+            print(f"WARNING: SerpApi search for {part} failed: {error}", file=sys.stderr)
+    links_by_part = {part: {_norm_url(r["link"]) for r in results} for part, results in results_by_part.items()}
+
+    reflection_parts = ("quote", "teaching")
+    reflection_prompt = build_reflection_prompt(report_date, profile) + "\n\n" + build_research_block({p: results_by_part[p] for p in reflection_parts}, profile)
+    reflection, reflection_status = reflection_call("reflection", reflection_prompt, 1000)
+    reflection, dropped_reflection = filter_to_supplied_sources(reflection, {p: links_by_part[p] for p in reflection_parts}, profile)
+
+    spacing = max(GROQ_REQUEST_SPACING, reflection_status.get("reset_tokens_seconds", 0) + 0.5)
+    print(f"Waiting {spacing:g} seconds before extras", file=sys.stderr)
+    time.sleep(spacing)
+
+    extras_parts = ("meals", "longevity_tip", "markets", "cultural_note")
+    extras_prompt = build_extras_prompt(report_date, profile) + "\n\n" + build_research_block({p: results_by_part[p] for p in extras_parts}, profile)
+    extras, extras_status = extras_call("extras", extras_prompt, 3200)
+    extras, dropped_extras = filter_to_supplied_sources(extras, {p: links_by_part[p] for p in extras_parts}, profile)
+
+    content = validate_daily_content({**extras, **reflection}, profile)
+    decorate_reflection_status(content, reflection_status, profile)
+    for status, parts, dropped in ((reflection_status, reflection_parts, dropped_reflection), (extras_status, extras_parts, dropped_extras)):
+        status["search_queries"] = {p: queries[p] for p in parts}
+        status["search_results"] = {p: len(results_by_part[p]) for p in parts}
+        errors = [e for e in search_errors if e.split(":", 1)[0] in parts]
+        if errors:
+            status["search_errors"] = errors
+        if dropped:
+            status["dropped_unsourced"] = dropped
     return content, {
         "models": {"reflection": reflection_status.get("model"), "extras": extras_status.get("model")},
         "reflection": reflection_status,
@@ -754,23 +918,31 @@ def main() -> None:
     else:
         groq_key = os.environ.get("GROQ_API_KEY", "")
         mistral_key = os.environ.get("MISTRAL_API_KEY", "").strip()
-        if mistral_key:
-            mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
-            mistral_reflection_model = os.environ.get("MISTRAL_REFLECTION_MODEL", "").strip() or mistral_model
-            daily_content, generation = generate_daily_content_with(
-                market_meta["date"],
-                mistral_generator(mistral_key, mistral_reflection_model),
-                mistral_generator(mistral_key, mistral_model),
-                profile,
-            )
-        elif groq_key:
-            model = os.environ.get("GROQ_WEB_MODEL", "groq/compound")
-            reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "groq/compound-mini")
-            daily_content, generation = generate_daily_content(market_meta["date"], groq_key, model, reflection_model, profile)
+        serpapi_key = os.environ.get("SERPAPI_API_KEY", "").strip()
+        if serpapi_key and (mistral_key or groq_key):
+            def search(query):
+                return serpapi_search(query, serpapi_key)
+            if mistral_key:
+                mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
+                mistral_reflection_model = os.environ.get("MISTRAL_REFLECTION_MODEL", "").strip() or mistral_model
+                reflection_call = mistral_generator(mistral_key, mistral_reflection_model, web_search=False)
+                extras_call = mistral_generator(mistral_key, mistral_model, web_search=False)
+            else:
+                model = os.environ.get("GROQ_WEB_MODEL", "").strip() or "llama-3.3-70b-versatile"
+                reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "").strip() or model
+                reflection_call = groq_generator(groq_key, reflection_model, web_search=False)
+                extras_call = groq_generator(groq_key, model, web_search=False)
+            daily_content, generation = generate_researched_daily_content(market_meta["date"], profile, search, reflection_call, extras_call)
         else:
+            missing = []
+            if not serpapi_key:
+                missing.append("SERPAPI_API_KEY")
+            if not (mistral_key or groq_key):
+                missing.append("MISTRAL_API_KEY or GROQ_API_KEY")
+            reason = f"{' and '.join(missing)} not configured; web research omitted"
             daily_content = {}
-            generation = {"status": "error", "reason": "MISTRAL_API_KEY and GROQ_API_KEY are not configured"}
-            print("Daily web content omitted: no AI provider key is configured", file=sys.stderr)
+            generation = {"status": "error", "reason": reason}
+            print(f"Daily web content omitted: {reason}", file=sys.stderr)
     flight = None
     flight_generation = {"status": "error", "reason": "SERPAPI_API_KEY is not configured"}
     serpapi_key = os.environ.get("SERPAPI_API_KEY", "")

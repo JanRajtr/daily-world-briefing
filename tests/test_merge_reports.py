@@ -381,5 +381,101 @@ class MistralTests(unittest.TestCase):
         self.assertIn("valid source URL", status["reflection"]["buddhist_teaching_reason"])
 
 
+class SerpApiResearchTests(unittest.TestCase):
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_serpapi_search_parses_organic_results(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({"organic_results": [
+            {"title": "A", "link": "https://a.test/x", "snippet": "sa"},
+            {"title": "B", "link": "ftp://b.test/x", "snippet": "sb"},
+            {"title": "C", "link": "https://c.test/y", "snippet": "sc"},
+        ]}).encode()
+        results = merger.serpapi_search("query", "key", num=8)
+        self.assertEqual([r["link"] for r in results], ["https://a.test/x", "https://c.test/y"])
+        self.assertEqual(results[0]["title"], "A")
+        request = urlopen.call_args.args[0]
+        self.assertIn("engine=google", request.full_url)
+        self.assertIn("q=query", request.full_url)
+
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_serpapi_search_raises_on_error_and_empty(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = b'{"error": "Invalid API key"}'
+        with self.assertRaisesRegex(ValueError, "Invalid API key"):
+            merger.serpapi_search("q", "key")
+        response.read.return_value = b'{"organic_results": [{"title": "A", "link": "ftp://x", "snippet": ""}]}'
+        with self.assertRaisesRegex(ValueError, "no usable organic results"):
+            merger.serpapi_search("q", "key")
+
+    def test_research_queries_cover_parts_and_traditions(self):
+        cs = merger.load_profile("cs-buddhist")
+        queries = merger.research_queries("2026-12-19", cs)
+        self.assertEqual(set(queries), {"quote", "teaching", "meals", "longevity_tip", "markets", "cultural_note"})
+        self.assertIn("December 19", queries["quote"])
+        self.assertIn("plumvillage.org", queries["teaching"])
+        id_queries = merger.research_queries("2026-12-19", merger.load_profile("id-islamic"))
+        self.assertIn("quran.com", id_queries["teaching"])
+        self.assertIn("sunnah.com", id_queries["teaching"])
+
+    def test_filter_to_supplied_sources_normalizes_and_drops(self):
+        links = {"quote": {"https://example.test/quote"}}
+        content = {
+            "quote": {"text": "t", "author": "a", "work": "w", "url": "http://example.test/quote/"},
+            "spiritual_teaching": {"text": "t", "author": "a", "work": "w", "url": "https://fabricated.test/x"},
+        }
+        out, dropped = merger.filter_to_supplied_sources(content, links, merger.load_profile("cs-buddhist"))
+        self.assertIn("quote", out)
+        self.assertNotIn("spiritual_teaching", out)
+        self.assertEqual(len(dropped), 1)
+
+    @patch.object(merger.time, "sleep")
+    def test_researched_flow_searches_then_filters_unsourced(self, _sleep):
+        profile = merger.load_profile("cs-buddhist")
+        queries = merger.research_queries("2026-12-19", profile)
+        supplied = {
+            queries["quote"]: [{"title": "Q", "link": "https://example.test/quote", "snippet": "s"}],
+            queries["teaching"]: [{"title": "T", "link": "https://plumvillage.org/teaching", "snippet": "s"}],
+            queries["meals"]: [{"title": f"M{i}", "link": f"https://example.test/meal{i}", "snippet": "s"} for i in range(4)],
+            queries["longevity_tip"]: [{"title": "L", "link": "https://nih.gov/tip", "snippet": "s"}],
+            queries["markets"]: [{"title": "M", "link": "https://example.test/market", "snippet": "s"}],
+            queries["cultural_note"]: [{"title": "C", "link": "https://example.test/culture", "snippet": "s"}],
+        }
+        captured = {}
+
+        def fake_search(query):
+            return supplied[query]
+
+        def reflection_call(label, prompt, max_tokens):
+            captured["reflection_prompt"] = prompt
+            return {
+                "quote": {"text": "Citát", "author": "A", "work": "W", "url": "https://example.test/quote"},
+                "spiritual_teaching": {"text": "Učení", "author": "B", "work": "W2", "url": "https://fabricated.test/x"},
+            }, {"status": "ok", "attempts": 1, "provider": "Mistral", "model": "m"}
+
+        recipe = "Smíchejte suroviny, vařte dvacet minut, dochuťte solí a pepřem a podávejte teplé se zeleninou dle chuti."
+
+        def extras_call(label, prompt, max_tokens):
+            captured["extras_prompt"] = prompt
+            return {
+                "meals": [{"meal": m, "name": f"Jídlo {m}", "recipe": recipe, "source_title": "R", "source_url": f"https://example.test/meal{i}"} for i, m in enumerate(("Breakfast", "Lunch", "Snack", "Dinner"))],
+                "longevity_tip": {"text": "Tip", "author": "NIH", "work": "W", "url": "https://fabricated.test/tip"},
+                "portfolio_events": [{"title": "E", "text": "T", "url": "https://example.test/market"}, {"title": "F", "text": "T2", "url": "https://fabricated.test/event"}],
+            }, {"status": "ok", "attempts": 1, "provider": "Mistral", "model": "m"}
+
+        content, status = merger.generate_researched_daily_content("2026-12-19", profile, fake_search, reflection_call, extras_call)
+        self.assertIn("https://example.test/quote", captured["reflection_prompt"])
+        self.assertIn("https://plumvillage.org/teaching", captured["reflection_prompt"])
+        self.assertIn("https://example.test/meal0", captured["extras_prompt"])
+        self.assertEqual(content["quote"]["url"], "https://example.test/quote")
+        self.assertNotIn("spiritual_teaching", content)
+        self.assertEqual(len(content["meals"]), 4)
+        self.assertNotIn("longevity_tip", content)
+        self.assertEqual([e["title"] for e in content["portfolio_events"]], ["E"])
+        self.assertIn("dropped_unsourced", status["reflection"])
+        self.assertIn("dropped_unsourced", status["extras"])
+        self.assertEqual(status["reflection"]["search_results"]["quote"], 1)
+        self.assertIn("search_queries", status["extras"])
+
+
 if __name__ == "__main__":
     unittest.main()
