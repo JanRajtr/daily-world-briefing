@@ -1,16 +1,16 @@
 {
-  "date": "2026-10-04",
-  "generated_at": "2026-10-04T11:58:32Z",
+  "date": "2026-12-19",
+  "generated_at": "2026-12-19T14:13:26Z",
   "market": {
-    "date": "2026-10-04",
-    "score": 23.578639055085578,
-    "label": "Rendah",
-    "generated_at": "2026-10-04T11:58:27Z",
+    "date": "2026-12-19",
+    "score": 40.87281667611191,
+    "label": "Waspada",
+    "generated_at": "2026-12-19T14:13:19Z",
     "profile": "id-islamic"
   },
   "news": {
-    "date": "2026-10-04",
-    "generated_at": "2026-10-04T11:58:32Z",
+    "date": "2026-12-19",
+    "generated_at": "2026-12-19T14:13:26Z",
     "ai_used": false,
     "model": null,
     "selected_items": 20,
@@ -40,9 +40,21 @@
     }
   },
   "flight_price": {
-    "status": "error",
+    "status": "reused",
     "source_profile": "cs-buddhist"
   },
-  "flight": null,
+  "flight": {
+    "price_czk": 91893,
+    "outbound_date": "2027-06-01",
+    "return_date": "2027-07-01",
+    "airlines": [
+      "Etihad"
+    ],
+    "outbound_stops": 1,
+    "duration_minutes": 1000,
+    "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
+    "checked_at": "2026-12-19T14:12:06+00:00",
+    "sampled_date_pairs": 10
+  },
   "profile": "id-islamic"
 }
