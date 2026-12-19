@@ -1,16 +1,16 @@
 {
   "date": "2026-12-19",
-  "generated_at": "2026-12-19T14:46:20Z",
+  "generated_at": "2026-12-19T14:59:25Z",
   "market": {
     "date": "2026-12-19",
     "score": 40.87281667611191,
     "label": "Waspada",
-    "generated_at": "2026-12-19T14:45:42Z",
+    "generated_at": "2026-12-19T14:58:54Z",
     "profile": "id-islamic"
   },
   "news": {
     "date": "2026-12-19",
-    "generated_at": "2026-12-19T14:46:20Z",
+    "generated_at": "2026-12-19T14:59:25Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -19,8 +19,26 @@
     "profile": "id-islamic"
   },
   "daily_content": {
-    "status": "error",
-    "reason": "SERPAPI_API_KEY not configured; web research omitted"
+    "models": {
+      "reflection": "mistral-medium-latest",
+      "extras": "mistral-medium-latest"
+    },
+    "reflection": {
+      "status": "ok",
+      "attempts": 1,
+      "provider": "Mistral conversations",
+      "model": "mistral-medium-latest",
+      "max_completion_tokens": 1000,
+      "quote": "present",
+      "spiritual_teaching": "present"
+    },
+    "extras": {
+      "status": "ok",
+      "attempts": 1,
+      "provider": "Mistral conversations",
+      "model": "mistral-medium-latest",
+      "max_completion_tokens": 3200
+    }
   },
   "flight_price": {
     "status": "reused",
@@ -36,7 +54,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-19T14:44:30+00:00",
+    "checked_at": "2026-12-19T14:57:46+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "id-islamic"
