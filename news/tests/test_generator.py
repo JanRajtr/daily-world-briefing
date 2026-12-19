@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -204,6 +205,54 @@ class GeneratorTests(unittest.TestCase):
         briefing = generator.fallback_briefing([item])
         self.assertEqual(briefing["overview"], [])
         self.assertEqual(briefing["sections"]["world"], [])
+
+
+class MistralFallbackTests(unittest.TestCase):
+    def _valid_briefing(self):
+        return {"overview": [], "sections": {section: [] for section in generator.SECTIONS}}
+
+    @patch.object(generator.urllib.request, "urlopen")
+    def test_call_mistral_posts_to_mistral_chat_completions(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = b'{"choices":[{"message":{"content":"{\\"sections\\":{}}"}}]}'
+        with patch.object(generator, "ai_prompt", return_value="p"), patch.object(generator, "load_profile", return_value={"language_name": "Czech"}):
+            result = generator.call_mistral([], date(2026, 8, 5), "key", "mistral-medium-latest")
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertIn("api.mistral.ai", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer key")
+        self.assertEqual(payload["model"], "mistral-medium-latest")
+        self.assertEqual(payload["max_tokens"], 2800)
+        self.assertEqual(result, {"sections": {}})
+
+    def test_summarize_falls_back_to_mistral_when_groq_fails(self):
+        with patch.object(generator, "call_groq", side_effect=OSError("groq down")), patch.object(generator, "call_mistral", return_value=self._valid_briefing()):
+            briefing, provider, model, errors = generator.summarize_with_fallback([], date(2026, 8, 5), None, "gkey", "gmodel", "mkey", "mmodel")
+        self.assertIsNotNone(briefing)
+        self.assertEqual(provider, "mistral")
+        self.assertEqual(model, "mmodel")
+        self.assertEqual([provider for provider, _ in errors], ["groq"])
+
+    def test_summarize_prefers_groq(self):
+        with patch.object(generator, "call_groq", return_value=self._valid_briefing()), patch.object(generator, "call_mistral") as mistral:
+            briefing, provider, model, errors = generator.summarize_with_fallback([], date(2026, 8, 5), None, "gkey", "gmodel", "mkey", "mmodel")
+        self.assertIsNotNone(briefing)
+        self.assertEqual(provider, "groq")
+        self.assertEqual(model, "gmodel")
+        mistral.assert_not_called()
+        self.assertEqual(errors, [])
+
+    def test_summarize_reports_errors_when_both_providers_fail(self):
+        with patch.object(generator, "call_groq", side_effect=OSError("groq down")), patch.object(generator, "call_mistral", side_effect=OSError("mistral down")):
+            briefing, provider, model, errors = generator.summarize_with_fallback([], date(2026, 8, 5), None, "gkey", "gmodel", "mkey", "mmodel")
+        self.assertIsNone(briefing)
+        self.assertIsNone(provider)
+        self.assertEqual([provider for provider, _ in errors], ["groq", "mistral"])
+
+    def test_classify_ai_error_marks_401(self):
+        error = urllib.error.HTTPError("https://x", 401, "Unauthorized", {}, None)
+        self.assertIn("HTTP 401", generator.classify_ai_error("mistral", error))
+        self.assertIn("mistral", generator.classify_ai_error("mistral", error))
 
 
 if __name__ == "__main__":

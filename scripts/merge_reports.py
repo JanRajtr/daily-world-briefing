@@ -27,6 +27,7 @@ AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 CALENDAR_URL = "https://svatkyapi.netlify.app/api/day"
 CNB_URL = "https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/denni_kurz.xml"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 SERPAPI_URL = "https://serpapi.com/search.json"
 GROQ_TPM_COOLDOWN = 65.0
 GROQ_REQUEST_SPACING = 65.0
@@ -308,6 +309,86 @@ def request_groq_json(prompt: str, api_key: str, model: str, max_completion_toke
     return value, rate_limit
 
 
+def _content_text(content) -> str:
+    """Assistant content may be a plain string or a list of typed chunks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for chunk in content:
+            if isinstance(chunk, str):
+                parts.append(chunk)
+            elif isinstance(chunk, dict) and isinstance(chunk.get("text"), str):
+                parts.append(chunk["text"])
+        return "".join(parts)
+    raise ValueError("Unsupported assistant content shape")
+
+
+def extract_mistral_json(payload: dict) -> dict:
+    """Parse the JSON object from a Mistral chat-completions response.
+
+    Without tool calls the answer is choices[0].message.content; when the
+    built-in web_search tool runs, choices[0].messages holds the entries and
+    the assistant answer is the last message entry with content.
+    """
+    choices = payload.get("choices") or []
+    if not choices:
+        raise ValueError("Mistral response has no choices")
+    choice = choices[0]
+    texts = []
+    message = choice.get("message")
+    if isinstance(message, dict) and message.get("content"):
+        texts.append(_content_text(message["content"]))
+    entries = choice.get("messages")
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("role") == "assistant" and entry.get("content"):
+                texts.append(_content_text(entry["content"]))
+        if not texts:
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("content"):
+                    texts.append(_content_text(entry["content"]))
+    if not texts:
+        raise ValueError("Mistral response contains no assistant content")
+    raw = texts[-1].strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else ""
+        if raw.rstrip().endswith("```"):
+            raw = raw.rstrip()[:-3]
+        raw = raw.strip()
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("Mistral response is not a JSON object")
+    return value
+
+
+def request_mistral_json(prompt: str, api_key: str, model: str, max_completion_tokens: int, json_mode: bool = True) -> dict:
+    body = {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": max_completion_tokens,
+        "tools": [{"type": "web_search"}],
+        "messages": [
+            {"role": "system", "content": "You are an exact researcher and translator. Follow the requested output language and omit anything without a verifiable direct web source."},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    request = urllib.request.Request(MISTRAL_URL, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "daily-world-briefing/1.0",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        if json_mode and exc.code == 400:
+            print("Mistral rejected JSON mode together with tools; retrying without response_format", file=sys.stderr)
+            return request_mistral_json(prompt, api_key, model, max_completion_tokens, json_mode=False)
+        raise
+    return extract_mistral_json(result)
+
+
 def groq_duration_seconds(value: str | None) -> float:
     """Parse Groq reset durations such as 7.66s or 2m59.56s."""
     if not value:
@@ -411,7 +492,60 @@ def generate_with_retries(label: str, prompt: str, api_key: str, model: str, max
     return {}, {"status": "error", "attempts": attempts, "reason": last_error, "max_completion_tokens": max_completion_tokens}
 
 
-def generate_daily_content(report_date: str, api_key: str, model: str, reflection_model: str = "groq/compound-mini", profile=None) -> tuple[dict, dict]:
+def generate_mistral_with_retries(label: str, prompt: str, api_key: str, model: str, max_completion_tokens: int, attempts: int = 3) -> tuple[dict, dict]:
+    last_error = "unknown error"
+    for attempt in range(1, attempts + 1):
+        try:
+            value = request_mistral_json(prompt, api_key, model, max_completion_tokens)
+            return value, {"status": "ok", "attempts": attempt, "provider": "Mistral", "model": model, "max_completion_tokens": max_completion_tokens}
+        except (OSError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
+            reason = f"{type(error).__name__}: {error}"
+            if isinstance(error, urllib.error.HTTPError):
+                try:
+                    parsed = json.loads(error.read(2048).decode("utf-8", errors="replace"))
+                    detail = ""
+                    if isinstance(parsed, dict):
+                        detail = str(parsed.get("message") or (parsed.get("error") or {}).get("message") or "")
+                    if detail:
+                        reason = f"{reason}: {re.sub(r'\s+', ' ', detail).strip()[:500]}"
+                except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                    pass
+            last_error = reason
+            print(f"Mistral {label} attempt {attempt}/{attempts} failed: {last_error}", file=sys.stderr)
+            retryable = not isinstance(error, urllib.error.HTTPError) or error.code in (408, 409, 429) or 500 <= error.code < 600
+            if not retryable or attempt == attempts:
+                return {}, {"status": "error", "attempts": attempt, "provider": "Mistral", "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
+            delay = 5.0 * 2 ** (attempt - 1)
+            if isinstance(error, urllib.error.HTTPError) and error.headers:
+                retry_after = error.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        delay = max(delay, float(retry_after))
+                    except ValueError:
+                        pass
+            print(f"Mistral {label} retrying in {delay:g} seconds", file=sys.stderr)
+            time.sleep(delay)
+    return {}, {"status": "error", "attempts": attempts, "provider": "Mistral", "model": model, "reason": last_error, "max_completion_tokens": max_completion_tokens}
+
+
+def groq_generator(api_key: str, model: str):
+    """Wrap the legacy Groq path as a (label, prompt, max_tokens) -> (dict, status) callable."""
+    def call(label, prompt, max_completion_tokens):
+        value, status = generate_with_retries(label, prompt, api_key, model, max_completion_tokens)
+        status.setdefault("provider", "Groq")
+        status.setdefault("model", model)
+        return value, status
+    return call
+
+
+def mistral_generator(api_key: str, model: str):
+    """Wrap the Mistral path as a (label, prompt, max_tokens) -> (dict, status) callable."""
+    def call(label, prompt, max_completion_tokens):
+        return generate_mistral_with_retries(label, prompt, api_key, model, max_completion_tokens)
+    return call
+
+
+def generate_daily_content_with(report_date: str, reflection_call, extras_call, profile=None) -> tuple[dict, dict]:
     profile = profile or load_profile()
     if profile["tradition"] == "islam":
         reflection_prompt = f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid. Temukan (1) kutipan sejarah yang dapat diverifikasi dan (2) ajaran Islam yang konkret dan dapat diverifikasi dalam Bahasa Indonesia. Untuk ajaran Islam, utamakan ayat Al-Qur'an dengan rujukan surah/ayat dan terjemahan resmi Kementerian Agama RI, atau hadis sahih dengan koleksi dan nomor yang jelas. Jangan menciptakan atau memparafrasekan seolah-olah itu wahyu. Setiap item wajib memiliki teks, author, work, dan URL sumber langsung; jika tidak dapat diverifikasi, gunakan null. Skema: {{"quote":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"spiritual_teaching":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}.'''
@@ -421,11 +555,11 @@ def generate_daily_content(report_date: str, api_key: str, model: str, reflectio
 Schéma: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"úplný recept s množstvím a časy","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"organizace nebo autor","work":"název stránky","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"instituce nebo autor","work":"název stránky","url":"https://..."}}|null}}. Pole meal musí být v pořadí Breakfast, Lunch, Snack, Dinner.'''
     if profile["language"] == "id":
         extras_prompt = f'''Untuk {report_date}, gunakan pencarian web dan kembalikan hanya JSON valid dalam Bahasa Indonesia. Temukan empat resep sehat untuk satu orang dewasa dengan bahan yang tersedia di Ceko; saran praktis penuaan sehat dari sumber kesehatan berwenang; peristiwa portofolio dan makroekonomi hari ini atau segera; penjelasan hanya untuk pergerakan pasar yang benar-benar luar biasa; serta catatan budaya atau sejarah Ceko yang berkaitan dengan tanggal ini. Jangan menciptakan fakta. Setiap item wajib memiliki URL sumber langsung; gunakan null atau array kosong jika tidak terverifikasi. Instrumen: SPYI, SPYL, SEC0, XNAS, QUTM, EGLN/XAU, XAIX, IWMO, ZPRV, NVS, NW0/CSG, ASME/ASML, BTC, ADA. Skema: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe":"resep lengkap dengan jumlah dan waktu","source_title":"...","source_url":"https://..."}}]|null,"longevity_tip":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null,"portfolio_events":[{{"title":"...","text":"...","url":"https://..."}}],"market_explanations":[{{"title":"...","text":"...","url":"https://..."}}],"cultural_note":{{"text":"...","author":"...","work":"...","url":"https://..."}}|null}}. Urutan meal wajib Breakfast, Lunch, Snack, Dinner.'''
-    reflection, reflection_status = generate_with_retries("reflection", reflection_prompt, api_key, reflection_model, max_completion_tokens=1000)
+    reflection, reflection_status = reflection_call("reflection", reflection_prompt, 1000)
     spacing = max(GROQ_REQUEST_SPACING, reflection_status.get("reset_tokens_seconds", 0) + 0.5)
-    print(f"Groq waiting {spacing:g} seconds before extras", file=sys.stderr)
+    print(f"Waiting {spacing:g} seconds before extras", file=sys.stderr)
     time.sleep(spacing)
-    extras, extras_status = generate_with_retries("extras", extras_prompt, api_key, model, max_completion_tokens=3200)
+    extras, extras_status = extras_call("extras", extras_prompt, 3200)
     content = validate_daily_content({**extras, **reflection}, profile)
     reflection_status["quote"] = "present" if content.get("quote") else "omitted"
     teaching = content.get("spiritual_teaching") or content.get("buddhist_teaching")
@@ -433,12 +567,20 @@ Schéma: {{"meals":[{{"meal":"Breakfast|Lunch|Snack|Dinner","name":"...","recipe
     if profile["tradition"] == "buddhism":
         reflection_status["buddhist_teaching"] = reflection_status["spiritual_teaching"]
     if reflection_status["status"] == "ok" and reflection_status["spiritual_teaching"] == "omitted":
-        reflection_status["spiritual_teaching_reason"] = "Groq returned no teaching with text, author, work, and a valid source URL"
+        provider = reflection_status.get("provider", "Groq")
+        reflection_status["spiritual_teaching_reason"] = f"{provider} returned no teaching with text, author, work, and a valid source URL"
         if profile["tradition"] == "buddhism":
             reflection_status["buddhist_teaching_reason"] = reflection_status["spiritual_teaching_reason"]
-    reflection_status["model"] = reflection_model
-    extras_status["model"] = model
-    return content, {"models": {"reflection": reflection_model, "extras": model}, "reflection": reflection_status, "extras": extras_status}
+    return content, {
+        "models": {"reflection": reflection_status.get("model"), "extras": extras_status.get("model")},
+        "reflection": reflection_status,
+        "extras": extras_status,
+    }
+
+
+def generate_daily_content(report_date: str, api_key: str, model: str, reflection_model: str = "groq/compound-mini", profile=None) -> tuple[dict, dict]:
+    """Legacy Groq Compound path, used only when no MISTRAL_API_KEY is configured."""
+    return generate_daily_content_with(report_date, groq_generator(api_key, reflection_model), groq_generator(api_key, model), profile)
 
 
 def wellbeing_sections(report_date: str, weather: list[dict], content: dict, calendar: dict | None = None, fx: dict | None = None, air_quality: list[dict] | None = None, profile=None) -> str:
@@ -610,15 +752,25 @@ def main() -> None:
     if args.wellbeing_fixture:
         daily_content = validate_daily_content(json.loads(Path(args.wellbeing_fixture).read_text(encoding="utf-8")), profile)
     else:
-        api_key = os.environ.get("GROQ_API_KEY", "")
-        model = os.environ.get("GROQ_WEB_MODEL", "groq/compound")
-        reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "groq/compound-mini")
-        if api_key:
-            daily_content, generation = generate_daily_content(market_meta["date"], api_key, model, reflection_model, profile)
+        groq_key = os.environ.get("GROQ_API_KEY", "")
+        mistral_key = os.environ.get("MISTRAL_API_KEY", "").strip()
+        if mistral_key:
+            mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
+            mistral_reflection_model = os.environ.get("MISTRAL_REFLECTION_MODEL", "").strip() or mistral_model
+            daily_content, generation = generate_daily_content_with(
+                market_meta["date"],
+                mistral_generator(mistral_key, mistral_reflection_model),
+                mistral_generator(mistral_key, mistral_model),
+                profile,
+            )
+        elif groq_key:
+            model = os.environ.get("GROQ_WEB_MODEL", "groq/compound")
+            reflection_model = os.environ.get("GROQ_REFLECTION_MODEL", "groq/compound-mini")
+            daily_content, generation = generate_daily_content(market_meta["date"], groq_key, model, reflection_model, profile)
         else:
             daily_content = {}
-            generation = {"status": "error", "reason": "GROQ_API_KEY is not configured"}
-            print("Daily web content omitted: GROQ_API_KEY is not configured", file=sys.stderr)
+            generation = {"status": "error", "reason": "MISTRAL_API_KEY and GROQ_API_KEY are not configured"}
+            print("Daily web content omitted: no AI provider key is configured", file=sys.stderr)
     flight = None
     flight_generation = {"status": "error", "reason": "SERPAPI_API_KEY is not configured"}
     serpapi_key = os.environ.get("SERPAPI_API_KEY", "")

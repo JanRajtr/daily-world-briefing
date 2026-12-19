@@ -25,6 +25,7 @@ from profiles import DEFAULT_PROFILE, load_profile
 
 USER_AGENT = "daily-news-briefing/1.0 (public-feed reader)"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_FETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 SECTIONS = ("czech_eu", "world", "economy", "science")
@@ -417,24 +418,78 @@ RECORDS:
 {json.dumps(records, ensure_ascii=False)}"""
 
 
-def call_groq(items: list[Item], report_date: date, api_key: str, model: str, profile=None) -> dict:
+def _ai_messages(items: list[Item], report_date: date, profile) -> list[dict]:
     profile = profile or load_profile()
-    payload = json.dumps({
-        "model": model,
-        "temperature": 0.1,
-        "max_completion_tokens": 2800,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": f"You are a careful {profile['language_name']} translator and news editor. Base every claim exclusively on supplied records."},
-            {"role": "user", "content": ai_prompt(items, report_date, profile)},
-        ],
-    }).encode()
-    request = urllib.request.Request(GROQ_URL, data=payload, method="POST", headers={
+    return [
+        {"role": "system", "content": f"You are a careful {profile['language_name']} translator and news editor. Base every claim exclusively on supplied records."},
+        {"role": "user", "content": ai_prompt(items, report_date, profile)},
+    ]
+
+
+def _chat_json(url: str, api_key: str, payload: dict) -> dict:
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={
         "Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": USER_AGENT,
     })
     with urllib.request.urlopen(request, timeout=90) as response:
         result = json.loads(response.read())
-    return json.loads(result["choices"][0]["message"]["content"])
+    content = result["choices"][0]["message"]["content"]
+    if isinstance(content, list):
+        content = "".join(chunk.get("text", "") for chunk in content if isinstance(chunk, dict))
+    return json.loads(content)
+
+
+def call_groq(items: list[Item], report_date: date, api_key: str, model: str, profile=None) -> dict:
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "max_completion_tokens": 2800,
+        "response_format": {"type": "json_object"},
+        "messages": _ai_messages(items, report_date, profile),
+    }
+    return _chat_json(GROQ_URL, api_key, payload)
+
+
+def call_mistral(items: list[Item], report_date: date, api_key: str, model: str, profile=None) -> dict:
+    """Same summarization prompt as call_groq, served by Mistral chat completions."""
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "max_tokens": 2800,
+        "response_format": {"type": "json_object"},
+        "messages": _ai_messages(items, report_date, profile),
+    }
+    return _chat_json(MISTRAL_URL, api_key, payload)
+
+
+AI_ERRORS = (OSError, urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError)
+
+
+def summarize_with_fallback(items: list[Item], report_date: date, profile, groq_key: str, groq_model: str, mistral_key: str, mistral_model: str):
+    """Try Groq first, then Mistral. Returns (briefing, provider, model, errors)."""
+    errors = []
+    if groq_key:
+        try:
+            briefing = validate_briefing(call_groq(items, report_date, groq_key, groq_model, profile), items)
+            return briefing, "groq", groq_model, errors
+        except AI_ERRORS as exc:
+            errors.append(("groq", exc))
+            print(f"WARNING: Groq summarization failed: {exc}; trying Mistral fallback", file=sys.stderr)
+    if mistral_key:
+        try:
+            briefing = validate_briefing(call_mistral(items, report_date, mistral_key, mistral_model, profile), items)
+            return briefing, "mistral", mistral_model, errors
+        except AI_ERRORS as exc:
+            errors.append(("mistral", exc))
+            print(f"WARNING: Mistral summarization failed: {exc}", file=sys.stderr)
+    return None, None, None, errors
+
+
+def classify_ai_error(provider: str, exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 401:
+        return f"AI summarization unavailable: {provider} rejected the API key (HTTP 401); replace the repository secret"
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 413:
+        return f"AI summarization unavailable: {provider} rejected an oversized request (HTTP 413)"
+    return f"AI summarization unavailable ({provider}): {exc}"
 
 
 def validate_briefing(briefing: dict, items: list[Item]) -> dict:
@@ -587,30 +642,30 @@ def main() -> None:
                 print(f"WARNING: {source.name}: {exc}", file=sys.stderr)
     items = select_items(deduplicate(items))
 
-    api_key = os.environ.get("GROQ_API_KEY", "")
+    groq_key = os.environ.get("GROQ_API_KEY", "")
+    mistral_key = os.environ.get("MISTRAL_API_KEY", "").strip()
+    mistral_model = os.environ.get("MISTRAL_NEWS_MODEL", "").strip() or "mistral-medium-latest"
     ai_used = False
-    if items and api_key and not args.no_ai:
-        try:
-            briefing = validate_briefing(call_groq(items, report_date, api_key, args.model, profile), items)
+    ai_provider = None
+    ai_model = None
+    if items and (groq_key or mistral_key) and not args.no_ai:
+        briefing, ai_provider, ai_model, ai_errors = summarize_with_fallback(items, report_date, profile, groq_key, args.model, mistral_key, mistral_model)
+        if briefing is not None:
             ai_used = True
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            if isinstance(exc, urllib.error.HTTPError) and exc.code == 401:
-                failures.append("AI summarization unavailable: Groq rejected GROQ_API_KEY (HTTP 401); replace the repository secret")
-            elif isinstance(exc, urllib.error.HTTPError) and exc.code == 413:
-                failures.append("AI summarization unavailable: Groq rejected an oversized request (HTTP 413)")
-            else:
-                failures.append(f"AI summarization unavailable: {exc}")
+        else:
+            for provider, exc in ai_errors:
+                failures.append(classify_ai_error(provider, exc))
             briefing = fallback_briefing(items, profile)
     else:
-        if items and not api_key and not args.no_ai:
-            failures.append("GROQ_API_KEY is not configured; used extractive fallback")
+        if items and not (groq_key or mistral_key) and not args.no_ai:
+            failures.append("GROQ_API_KEY and MISTRAL_API_KEY are not configured; used extractive fallback")
         briefing = fallback_briefing(items, profile)
 
     generated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     (output / "index.html").write_text(render_report(report_date, briefing, items, failures, generated_at, ai_used, profile), encoding="utf-8")
-    metadata = {"date": report_date.isoformat(), "generated_at": generated_at, "ai_used": ai_used, "model": args.model if ai_used else None, "selected_items": len(items), "feed_failures": len(failures), "profile": profile["name"]}
+    metadata = {"date": report_date.isoformat(), "generated_at": generated_at, "ai_used": ai_used, "ai_provider": ai_provider, "model": ai_model, "selected_items": len(items), "feed_failures": len(failures), "profile": profile["name"]}
     (output / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Generated {output / 'index.html'} from {len(items)} selected records")
 

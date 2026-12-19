@@ -296,5 +296,90 @@ class MergeTests(unittest.TestCase):
         self.assertIn("valid source URL", status["reflection"]["buddhist_teaching_reason"])
 
 
+class MistralTests(unittest.TestCase):
+    def test_extract_json_from_plain_message(self):
+        payload = {"choices": [{"message": {"content": '{"quote": null}'}}]}
+        self.assertEqual(merger.extract_mistral_json(payload), {"quote": None})
+
+    def test_extract_json_from_messages_array_with_tool_entries_and_fence(self):
+        payload = {"choices": [{"messages": [
+            {"type": "function.call", "name": "web_search", "arguments": {"query": "q"}},
+            {"role": "assistant", "content": "```json\n{\"quote\": {\"text\": \"x\"}}\n```"},
+        ]}]}
+        self.assertEqual(merger.extract_mistral_json(payload), {"quote": {"text": "x"}})
+
+    def test_extract_json_from_content_chunks(self):
+        payload = {"choices": [{"message": {"content": [{"type": "text", "text": '{"a"'}, {"type": "text", "text": ": 1}"}]}}]}
+        self.assertEqual(merger.extract_mistral_json(payload), {"a": 1})
+
+    def test_extract_json_requires_assistant_content(self):
+        with self.assertRaisesRegex(ValueError, "no assistant content"):
+            merger.extract_mistral_json({"choices": [{"messages": [{"type": "function.call"}]}]})
+
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_mistral_request_uses_web_search_tool(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = b'{"choices":[{"message":{"content":"{}"}}]}'
+        value = merger.request_mistral_json("prompt", "key", "mistral-medium-latest", 1234)
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertEqual(payload["tools"], [{"type": "web_search"}])
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertEqual(payload["max_tokens"], 1234)
+        self.assertEqual(payload["model"], "mistral-medium-latest")
+        self.assertIn("api.mistral.ai", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer key")
+        self.assertEqual(value, {})
+
+    @patch.object(merger.urllib.request, "urlopen")
+    def test_mistral_json_mode_400_retries_without_response_format(self, urlopen):
+        error = urllib.error.HTTPError("https://api.mistral.ai/v1/chat/completions", 400, "Bad Request", {}, BytesIO(b'{"message":"response_format not supported with tools"}'))
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"choices":[{"message":{"content":"{\\"a\\":1}"}}]}'
+        urlopen.side_effect = [error, ok]
+        value = merger.request_mistral_json("prompt", "key", "mistral-medium-latest", 100)
+        self.assertEqual(value, {"a": 1})
+        self.assertEqual(urlopen.call_count, 2)
+        second_payload = json.loads(urlopen.call_args_list[1].args[0].data)
+        self.assertNotIn("response_format", second_payload)
+        self.assertEqual(second_payload["tools"], [{"type": "web_search"}])
+
+    @patch.object(merger.time, "sleep")
+    @patch.object(merger, "request_mistral_json")
+    def test_mistral_retries_transient_errors(self, request, _sleep):
+        request.side_effect = [OSError("temporary outage"), {"meals": []}]
+        content, status = merger.generate_mistral_with_retries("extras", "prompt", "key", "m", 3200)
+        self.assertEqual(content, {"meals": []})
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["provider"], "Mistral")
+        self.assertEqual(status["model"], "m")
+
+    @patch.object(merger.time, "sleep")
+    @patch.object(merger, "request_mistral_json")
+    def test_mistral_does_not_retry_401(self, request, sleep):
+        request.side_effect = urllib.error.HTTPError("https://api.mistral.ai", 401, "Unauthorized", {}, BytesIO(b'{"message":"Invalid API key"}'))
+        content, status = merger.generate_mistral_with_retries("reflection", "prompt", "key", "m", 1000)
+        self.assertEqual(content, {})
+        self.assertEqual(request.call_count, 1)
+        sleep.assert_not_called()
+        self.assertEqual(status["status"], "error")
+        self.assertIn("Invalid API key", status["reason"])
+
+    @patch.object(merger.time, "sleep")
+    def test_daily_content_with_mistral_records_provider_and_model(self, _sleep):
+        def reflection_call(label, prompt, max_tokens):
+            return {"buddhist_teaching": {"text": "Bez zdroje", "author": "Lama", "work": "Výklad"}}, {"status": "ok", "attempts": 1, "provider": "Mistral", "model": "mistral-medium-latest"}
+
+        def extras_call(label, prompt, max_tokens):
+            return {}, {"status": "ok", "attempts": 1, "provider": "Mistral", "model": "mistral-medium-latest"}
+
+        content, status = merger.generate_daily_content_with("2026-08-06", reflection_call, extras_call)
+        self.assertNotIn("buddhist_teaching", content)
+        self.assertEqual(status["models"], {"reflection": "mistral-medium-latest", "extras": "mistral-medium-latest"})
+        self.assertTrue(status["reflection"]["buddhist_teaching_reason"].startswith("Mistral returned no teaching"))
+        self.assertIn("valid source URL", status["reflection"]["buddhist_teaching_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

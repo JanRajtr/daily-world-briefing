@@ -78,6 +78,7 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_MODEL: llama-3.3-70b-versatile
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python news/scripts/generate_report.py --profile cs-buddhist --date "${{ steps.date.outputs.report_date }}" --output work/cs-news
 
       - name: Leave Groq token window before Czech web research
@@ -89,6 +90,7 @@ jobs:
           GROQ_WEB_MODEL: groq/compound
           GROQ_REFLECTION_MODEL: groq/compound-mini
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python scripts/merge_reports.py --profile cs-buddhist --market work/cs-market --news work/cs-news --output site
 
       - name: Leave Groq token window before Indonesian profile
@@ -103,6 +105,7 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_MODEL: llama-3.3-70b-versatile
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python news/scripts/generate_report.py --profile id-islamic --date "${{ steps.date.outputs.report_date }}" --output work/id-news
 
       - name: Leave Groq token window before Indonesian web research
@@ -113,6 +116,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_WEB_MODEL: groq/compound
           GROQ_REFLECTION_MODEL: groq/compound-mini
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python scripts/merge_reports.py --profile id-islamic --market work/id-market --news work/id-news --flight-fixture site/report.json --output site/id
 
       - name: Commit daily report
