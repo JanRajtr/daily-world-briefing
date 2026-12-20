@@ -6,7 +6,7 @@ Jeden společný generátor nyní vytváří dva profily definované v `config/p
 
 Islámská položka smí projít pouze s přímým odkazem na Korán (oficiální překlad Kementerian Agama RI nebo Quran.com) či ověřitelný hadís v Sunnah.com. Prompt vyžaduje súru a verš nebo sbírku a číslo hadísu. Neověřená položka se vynechá a žádný náhradní náboženský text není uložen v repozitáři.
 
-Praktická ranní část může dále obsahovat český svátek a státní svátek, kurzovní lístek ČNB, kvalitu ovzduší a významný pyl, UV či jiné mimořádné počasí, události relevantní pro portfolio, zdrojové vysvětlení neobvyklých tržních pohybů a českou kulturní nebo historickou stopu dne. Každá síťová část se při nedostupnosti jednoduše vynechá.
+Praktická ranní část může dále obsahovat český svátek a státní svátek, kurzovní lístek ČNB, kvalitu ovzduší a významný pyl, UV či jiné mimořádné počasí, události relevantní pro portfolio, zdrojové vysvětlení neobvyklých tržních pohybů, českou kulturní nebo historickou stopu dne a při ověřeném termínu do sedmi dnů také náhled výsledků ASML nebo Novartis. Každá síťová část se při nedostupnosti jednoduše vynechá.
 
 Před zprávami může být dnešní nejnižší nalezená cena business-class zpáteční letenky Praha–Jakarta pro léto 2027. SerpApi porovná v Google Flights deset týdenních termínů odletu od 1. června do 1. srpna, vždy s návratem přesně po 30 dnech (takže oba lety spadají do června až srpna) a s nejvýše jedním přestupem. Report ukáže pouze skutečný výsledek API v CZK, aerolinku, termíny a odkaz; při chybě nebo chybějícím klíči sekci vynechá. Jde o nejnižší cenu mezi transparentně uvedenými vzorkovanými termíny, nikoli garanci pro každý jednotlivý den léta.
 
@@ -25,9 +25,24 @@ Rešerše citátu a buddhistického učení běží odděleně od ostatního den
 - `.../report.json` — metadata for the current report
 - a composite 0–100 score based on VIX, S&P 500 drawdown and realized volatility, high-yield spreads, financial conditions, the 10Y–2Y curve, unemployment momentum, CPI inflation and a Brent oil shock
 - a market watchlist showing each instrument's EUR price, one-day and one-month moves, distance from its trailing 252-session high, and position versus its 50-day average
+- an event-driven ASML or Novartis earnings preview when an official investor-relations source confirms a date within seven days, with sourced consensus, guidance, key metrics, quarterly history, options-implied move and analytical scenarios when available
 - page breaks before major sections for cleaner pagination in Kobo and other EPUB-style readers
 
 The HTML uses a single semantic `<article>`, real headings and lists, no JavaScript, no external fonts and no images. This gives Instapaper a clean article to parse and keeps the Kobo version light. The watchlist deliberately uses list items instead of a table because Kobo's Instapaper integration flattens table cells.
+
+## Earnings preview
+
+`scripts/earnings_preview.py` covers the existing ASML and Novartis research universe. Once per profile and run, Mistral Conversations API receives a bounded web-research request with a 3,000-output-token limit. The section is omitted when `MISTRAL_API_KEY` is unavailable, the request fails, or no event passes validation; none of these cases blocks the rest of the briefing.
+
+A preview is published only when all of these checks pass:
+
+- the ticker belongs to the configured company universe and the earnings date is within the inclusive seven-day window starting on the report date;
+- the date has a direct HTTPS source on the company's official investor-relations domain (`asml.com` or `novartis.com`);
+- consensus Revenue or EPS includes its forecast period and a direct source, and at least one additional sourced section is present;
+- every rendered guidance, metric, history, options and scenario item has a direct source;
+- scenario text contains no explicit buy/sell/wait recommendation or price-target language. Scenarios are labelled as analysis, not forecasts or investment recommendations.
+
+Validated values are stored in `earnings_previews` in `report.json`; request status, model, attempt count and omission reason are stored in `earnings`. Offline merges can supply `--earnings-fixture <file>` with an `earnings_previews` array. Company aliases, official domains, the window and output-token limit are constants at the top of `scripts/earnings_preview.py`.
 
 ## Exact deployment steps
 

@@ -20,6 +20,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import earnings_preview
 from profiles import DEFAULT_PROFILE, load_profile
 
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
@@ -894,13 +895,14 @@ def wellbeing_sections(report_date: str, weather: list[dict], content: dict, cal
     return "\n".join(sections)
 
 
-def merge_pages(market_page: str, news_page: str, report_date: str, weather: list[dict] | None = None, daily_content: dict | None = None, include_news: bool = True, calendar: dict | None = None, fx: dict | None = None, air_quality: list[dict] | None = None, flight: dict | None = None, profile=None) -> str:
+def merge_pages(market_page: str, news_page: str, report_date: str, weather: list[dict] | None = None, daily_content: dict | None = None, include_news: bool = True, calendar: dict | None = None, fx: dict | None = None, air_quality: list[dict] | None = None, flight: dict | None = None, profile=None, earnings_previews=None) -> str:
     profile = profile or load_profile()
     market = article_body(market_page)
     market = re.sub(r"^\s*<h2>.*?</h2>", "", market, count=1, flags=re.DOTALL | re.IGNORECASE)
     market = demote_headings(market)
     market_heading = "Situasi pasar" if profile["language"] == "id" else "Situace na trzích"
     market = f"<h2>{market_heading}</h2>{market}"
+    earnings = earnings_preview.render(earnings_previews or [], report_date, profile)
     news = ""
     if include_news:
         news = article_body(news_page)
@@ -939,6 +941,7 @@ h1, h2, h3, h4 {{ break-after: avoid; page-break-after: avoid; }}
 {flight_section}
 {news}
 {market}
+{earnings}
 <p><strong>{farewell}</strong></p>
 </article></body></html>'''
 
@@ -950,6 +953,7 @@ def main() -> None:
     parser.add_argument("--output", default="site")
     parser.add_argument("--weather-fixture", help="Offline JSON weather fixture")
     parser.add_argument("--wellbeing-fixture", help="Offline JSON AI-content fixture")
+    parser.add_argument("--earnings-fixture", help="Offline JSON earnings-preview fixture")
     parser.add_argument("--flight-fixture", help="Reuse a verified flight result from another profile report")
     parser.add_argument("--profile", default=DEFAULT_PROFILE)
     args = parser.parse_args()
@@ -1026,6 +1030,25 @@ def main() -> None:
             daily_content = {}
             generation = {"status": "error", "reason": reason}
             print(f"Daily web content omitted: {reason}", file=sys.stderr)
+    if args.earnings_fixture:
+        earnings_raw = json.loads(Path(args.earnings_fixture).read_text(encoding="utf-8"))
+        earnings_previews = earnings_preview.validate(earnings_raw, market_meta["date"])
+        earnings_generation = {
+            "status": "fixture", "preview_count": len(earnings_previews), "window_days": earnings_preview.LOOKAHEAD_DAYS,
+        }
+    else:
+        mistral_key = os.environ.get("MISTRAL_API_KEY", "").strip()
+        if mistral_key:
+            mistral_model = os.environ.get("MISTRAL_WEB_MODEL", "").strip() or "mistral-medium-latest"
+            earnings_previews, earnings_generation = earnings_preview.generate(
+                market_meta["date"], conversations_generator(mistral_key, mistral_model), profile,
+            )
+        else:
+            earnings_previews = []
+            earnings_generation = {
+                "status": "error", "reason": "MISTRAL_API_KEY not configured; earnings preview omitted",
+                "preview_count": 0, "window_days": earnings_preview.LOOKAHEAD_DAYS,
+            }
     flight = None
     flight_generation = {"status": "error", "reason": "SERPAPI_API_KEY is not configured"}
     serpapi_key = os.environ.get("SERPAPI_API_KEY", "")
@@ -1041,6 +1064,7 @@ def main() -> None:
         (market_dir / "index.html").read_text(encoding="utf-8"),
         (news_dir / "index.html").read_text(encoding="utf-8"),
         market_meta["date"], weather, daily_content, news_meta.get("selected_items", 0) > 0, calendar, fx, air_quality, flight, profile,
+        earnings_previews=earnings_previews,
     )
     (output / "index.html").write_text(page, encoding="utf-8")
     combined = {
@@ -1049,6 +1073,8 @@ def main() -> None:
         "market": market_meta,
         "news": news_meta,
         "daily_content": generation,
+        "earnings": earnings_generation,
+        "earnings_previews": earnings_previews,
         "flight_price": flight_generation,
         "flight": flight,
         "profile": profile["name"],
