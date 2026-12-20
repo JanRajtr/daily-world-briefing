@@ -1,16 +1,16 @@
 {
-  "date": "2026-12-19",
-  "generated_at": "2026-12-19T14:59:25Z",
+  "date": "2026-12-20",
+  "generated_at": "2026-12-20T10:03:14Z",
   "market": {
-    "date": "2026-12-19",
+    "date": "2026-12-20",
     "score": 40.87281667611191,
     "label": "Waspada",
-    "generated_at": "2026-12-19T14:58:54Z",
+    "generated_at": "2026-12-20T10:02:50Z",
     "profile": "id-islamic"
   },
   "news": {
-    "date": "2026-12-19",
-    "generated_at": "2026-12-19T14:59:25Z",
+    "date": "2026-12-20",
+    "generated_at": "2026-12-20T10:03:14Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -30,7 +30,8 @@
       "model": "mistral-medium-latest",
       "max_completion_tokens": 1000,
       "quote": "present",
-      "spiritual_teaching": "present"
+      "spiritual_teaching": "omitted",
+      "spiritual_teaching_reason": "Mistral conversations returned no teaching with text, author, work, and a valid source URL"
     },
     "extras": {
       "status": "ok",
@@ -54,7 +55,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-19T14:57:46+00:00",
+    "checked_at": "2026-12-20T10:01:40+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "id-islamic"
