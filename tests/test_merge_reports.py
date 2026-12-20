@@ -91,7 +91,7 @@ class MergeTests(unittest.TestCase):
 
     def test_major_sections_start_on_new_ereader_page(self):
         page = merger.merge_pages(
-            "<article><h2>Situace na trzích</h2><p>Market</p></article>",
+            "<article><h2>Stabilita trhu</h2><p>Market</p></article>",
             "<article><h2>Ekonomické zprávy</h2><p>News</p></article>",
             "2026-08-05", [], {},
         )
@@ -100,7 +100,7 @@ class MergeTests(unittest.TestCase):
 
     def test_merged_heading_hierarchy_demotes_component_subsections(self):
         page = merger.merge_pages(
-            "<article><h2>Situace na trzích</h2><p>Úvod</p><h2>Souhrnné riziko</h2></article>",
+            "<article><h2>Stabilita trhu</h2><p>Úvod</p><h2>Souhrn stability</h2></article>",
             "<article><p><strong>Podstatné denní zprávy — 2026-08-05.</strong></p><h2>Dnes stručně</h2><h2>Svět</h2><ol><li><h3>Příběh</h3></li></ol></article>",
             "2026-08-05", [], {},
         )
@@ -109,8 +109,8 @@ class MergeTests(unittest.TestCase):
         self.assertIn("<h3>Dnes stručně</h3>", page)
         self.assertIn("<h3>Svět</h3>", page)
         self.assertIn("<h4>Příběh</h4>", page)
-        self.assertIn("<h2>Situace na trzích</h2>", page)
-        self.assertIn("<h3>Souhrnné riziko</h3>", page)
+        self.assertIn("<h2>Stabilita trhu</h2>", page)
+        self.assertIn("<h3>Souhrn stability</h3>", page)
 
     def test_rejects_page_without_article(self):
         with self.assertRaisesRegex(ValueError, "no <article>"):
@@ -122,7 +122,7 @@ class MergeTests(unittest.TestCase):
     def test_indonesian_islamic_profile_uses_verified_teaching_and_localized_shell(self):
         profile = merger.load_profile("id-islamic")
         content = {"spiritual_teaching": {"text": "Ajaran terverifikasi", "author": "Al-Qur'an", "work": "Surah 2:286", "url": "https://quran.kemenag.go.id/"}}
-        page = merger.merge_pages("<article><h2>Situasi pasar</h2></article>", "<article><p><strong>Berita harian penting — 2026-08-07.</strong></p><h2>Hari ini secara singkat</h2></article>", "2026-08-07", [], content, profile=profile)
+        page = merger.merge_pages("<article><h2>Stabilitas pasar</h2></article>", "<article><p><strong>Berita harian penting — 2026-08-07.</strong></p><h2>Hari ini secara singkat</h2></article>", "2026-08-07", [], content, profile=profile)
         self.assertIn('lang="id"', page)
         self.assertIn("Renungan hari ini", page)
         self.assertIn("Berita ekonomi", page)
@@ -176,7 +176,7 @@ class MergeTests(unittest.TestCase):
         )
         self.assertNotIn("Economy news", page)
         self.assertNotIn("Global economy and portfolio", page)
-        self.assertIn("Situace na trzích", page)
+        self.assertIn("Stabilita trhu", page)
 
     @patch.object(merger.time, "sleep")
     @patch.object(merger, "request_groq_json")

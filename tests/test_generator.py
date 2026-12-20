@@ -14,24 +14,35 @@ SPEC.loader.exec_module(generator)
 
 
 class GeneratorTests(unittest.TestCase):
+    def market_result(self, score=40):
+        return {
+            "key": "vix", "name": "VIX", "value": 20, "unit": "", "score": score,
+            "weight": 100, "as_of": "2026-08-07", "note": "Volatility",
+            "source_label": "CBOE", "series": ("VIXCLS",),
+        }
+
     def test_threshold_interpolation(self):
         self.assertEqual(generator.bands(0, (0, 10, 20, 30, 40)), 0)
         self.assertEqual(generator.bands(15, (0, 10, 20, 30, 40)), 37.5)
         self.assertEqual(generator.bands(99, (0, 10, 20, 30, 40)), 100)
 
-    def test_risk_labels_cover_boundaries(self):
-        self.assertEqual(generator.risk_label(24.9)[0], "Nízké")
-        self.assertEqual(generator.risk_label(25)[0], "Obezřetné")
-        self.assertEqual(generator.risk_label(80)[0], "Kritické")
-        self.assertEqual(generator.risk_label(80, "id")[0], "Kritis")
+    def test_stability_score_is_inverted_risk_score(self):
+        page, stability_score = generator.render_report("2026-08-07", [self.market_result(40)], [])
+        self.assertEqual(stability_score, 60)
+        self.assertIn("Stabilita trhu: 60/100.", page)
+        self.assertNotIn("Riziko", page)
+        self.assertNotIn("VIX", page)
+        self.assertNotIn("Sledované tržní nástroje", page)
 
     def test_indonesian_profile_localizes_market_report(self):
         profile = generator.load_profile("id-islamic")
-        result = {"key": "vix", "name": "VIX", "value": 20, "unit": "", "score": 40, "weight": 18, "as_of": "2026-08-07", "note": "Volatility", "source_label": "CBOE", "series": ("VIXCLS",)}
-        page, _, _ = generator.render_report("2026-08-07", [result], [], "2026-08-07T06:00:00Z", profile=profile)
+        page, stability_score = generator.render_report("2026-08-07", [self.market_result(40)], [], profile=profile)
+        self.assertEqual(stability_score, 60)
         self.assertIn('lang="id"', page)
-        self.assertIn("Situasi pasar", page)
-        self.assertIn("Cara membaca hasil", page)
+        self.assertIn("Stabilitas pasar: 60/100.", page)
+        self.assertNotIn("Situasi pasar", page)
+        self.assertNotIn("Cara membaca hasil", page)
+        self.assertNotIn("VIX", page)
 
     def test_curve_uses_latest_shared_date(self):
         data = {
@@ -58,19 +69,27 @@ class GeneratorTests(unittest.TestCase):
         self.assertAlmostEqual(value, 12)
         self.assertEqual(as_of, date(2025, 1, 1))
 
-    def test_render_report_links_every_source_series(self):
-        result = {
-            "name": "Curve", "weight": 100, "score": 50, "value": 0.1,
-            "unit": " pp", "as_of": "2025-01-02", "note": "note",
-            "source_label": "source", "series": ("DGS10", "DGS2"),
-        }
-        page, _, _ = generator.render_report("2025-01-02", [result], [], "2025-01-02T00:00:00Z")
-        self.assertIn("/series/DGS10", page)
-        self.assertIn("/series/DGS2", page)
-        self.assertIn("Sledované tržní nástroje", page)
+    def test_render_report_omits_indicator_details_and_sources(self):
+        result = self.market_result(50)
+        result.update({"name": "Curve", "value": 0.1, "unit": " pp", "series": ("DGS10", "DGS2")})
+        page, stability_score = generator.render_report("2025-01-02", [result], [])
+        self.assertEqual(stability_score, 50)
+        self.assertIn("Stabilita trhu: 50/100.", page)
+        self.assertNotIn("/series/DGS10", page)
+        self.assertNotIn("/series/DGS2", page)
+        self.assertNotIn("Poslední hodnota", page)
+        self.assertNotIn("Hlavní zdroje rizika", page)
+        self.assertNotIn("Přehled ukazatelů", page)
+        self.assertNotIn("<ul", page)
+        self.assertNotIn("<table", page)
         self.assertNotIn("<style", page)
         self.assertNotIn("<h1", page)
-        self.assertIn("Poslední hodnota: +0.10 pp. Riziko: 50/100.", page)
+
+    def test_incomplete_data_warning_does_not_name_indicators(self):
+        page, _ = generator.render_report("2026-08-07", [self.market_result()], ["VIX unavailable"])
+        self.assertIn("Skóre vychází z neúplných dat.", page)
+        self.assertNotIn("VIX", page)
+        self.assertNotIn("unavailable", page)
 
     def test_existing_report_is_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -89,60 +108,26 @@ class GeneratorTests(unittest.TestCase):
             ):
                 generator.main()
             self.assertNotEqual(report.read_text(), "original")
-            self.assertIn("Tržní riziko", report.read_text())
+            self.assertIn("Stabilita trhu: 75/100.", report.read_text())
+            saved = json.loads(metadata.read_text())
+            self.assertEqual(saved["stability_score"], 75)
+            self.assertNotIn("score", saved)
+            self.assertNotIn("label", saved)
 
-    def test_stock_summary_calculates_euro_watchlist_fields(self):
-        rows = [(date(2025, 1, day), 100 + day) for day in range(1, 29)]
-        item = generator.stock_summary(generator.Instrument("TEST.IBIS2", "TEST.DE", "Test"), rows, "EUR")
-        self.assertEqual(item["price"], 128)
-        self.assertGreater(item["day"], 0)
-        self.assertEqual(item["from_high"], 0)
-        self.assertEqual(item["trend"], "Nad 50denním průměrem")
-
-    def test_stock_summary_rejects_non_euro_quote(self):
-        rows = [(date(2025, 1, 1), 100), (date(2025, 1, 2), 101)]
-        with self.assertRaisesRegex(ValueError, "not EUR"):
-            generator.stock_summary(generator.Instrument("TEST", "TEST", "Test"), rows, "USD")
-
-    def test_watchlist_is_rendered_before_risk_drivers(self):
-        result = {
-            "name": "Risk", "weight": 100, "score": 25, "value": 1,
-            "unit": "", "as_of": "2025-01-02", "note": "note",
-            "source_label": "source", "series": ("TEST",),
-        }
-        stock = {
-            "label": "SPYI.IBIS2", "name": "ETF", "price": 10, "day": 1,
-            "month": 2, "from_high": -3, "trend": "Above 50-day avg.", "as_of": "2025-01-02",
-        }
-        page, _, _ = generator.render_report("2025-01-02", [result], [], "now", [stock])
-        self.assertIn("€10.00", page)
-        self.assertIn("Za den: +1.0 %. Za měsíc: +2.0 %.", page)
-        self.assertNotIn("Above 50-day avg. As of", page)
-        self.assertNotIn("<table", page)
-        self.assertLess(page.index("Situace na trzích"), page.index("Souhrnné riziko"))
-        self.assertLess(page.index("Souhrnné riziko"), page.index("Sledované tržní nástroje"))
-        self.assertGreater(page.index("Datum přehledu"), page.index("Zdroje"))
-        self.assertLess(page.index("Sledované tržní nástroje"), page.index("Hlavní zdroje rizika"))
-
-    def test_market_situation_summarizes_watchlist_breadth_and_extremes(self):
-        stocks = [
-            {"label": "A", "day": 2, "month": 5, "from_high": -1, "trend": "Nad 50denním průměrem"},
-            {"label": "B", "day": -1, "month": -4, "from_high": -9, "trend": "Pod 50denním průměrem"},
-            {"label": "C", "day": 1, "month": 2, "from_high": -3, "trend": "Nad 50denním průměrem"},
-        ]
-        summary = generator.render_market_situation(stocks)
-        self.assertIn("vzrostlo 2 z 3 nástrojů a 1 kleslo", summary)
-        self.assertIn("medián změny činil +1.0 %", summary)
-        self.assertIn("Nad 50denním průměrem je 2 z 3", summary)
-        self.assertIn("Nejsilnější za měsíc: A (+5.0 %)", summary)
-        self.assertIn("Nejslabší: B (-4.0 %)", summary)
-
-    def test_requested_csg_and_crypto_symbols_are_configured(self):
-        configured = {instrument.label: instrument.feed_symbol for instrument in generator.WATCHLIST}
-        self.assertEqual(configured["NW0.IBIS2"], "NW0.DE")
-        self.assertEqual(configured["BTC"], "BTC-EUR")
-        self.assertEqual(configured["ADA"], "ADA-EUR")
-        self.assertNotIn("N20.IBIS2", configured)
+    def test_live_report_does_not_fetch_position_watchlist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            simple_metric = generator.Metric(
+                "simple", ("VIXCLS",), "Simple", "Test", 100, "", "Test",
+                lambda data: generator.latest(data, "VIXCLS"), lambda value: 25, "Test",
+            )
+            with patch.object(generator, "METRICS", (simple_metric,)), patch.object(
+                generator, "fetch_series", return_value=[(date(2025, 1, 2), 1)]
+            ) as fetch, patch("urllib.request.urlopen", side_effect=AssertionError("unexpected position fetch")), patch.object(
+                sys, "argv", ["generate_report.py", "--date", "2025-01-02", "--output", directory]
+            ):
+                generator.main()
+            self.assertEqual(fetch.call_count, 1)
+            self.assertIn("Stabilita trhu: 75/100.", (Path(directory) / "index.html").read_text())
 
     def test_future_report_date_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
