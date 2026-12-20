@@ -900,7 +900,7 @@ def merge_pages(market_page: str, news_page: str, report_date: str, weather: lis
     market = article_body(market_page)
     market = re.sub(r"^\s*<h2>.*?</h2>", "", market, count=1, flags=re.DOTALL | re.IGNORECASE)
     market = demote_headings(market)
-    market_heading = "Situasi pasar" if profile["language"] == "id" else "Situace na trzích"
+    market_heading = "Stabilitas pasar" if profile["language"] == "id" else "Stabilita trhu"
     market = f"<h2>{market_heading}</h2>{market}"
     earnings = earnings_preview.render(earnings_previews or [], report_date, profile)
     news = ""
@@ -922,7 +922,7 @@ def merge_pages(market_page: str, news_page: str, report_date: str, weather: lis
     wellbeing = wellbeing_sections(report_date, weather if weather is not None else fetch_weather(report_date), content, calendar, fx, air_quality, profile)
     flight_section = flight_price_section(flight, profile["language"])
     title = html.escape(profile["title"])
-    description = "Ringkasan harian risiko pasar, portofolio, ekonomi, cuaca, resep, dan hidup sehat." if profile["language"] == "id" else "Denní přehled tržního rizika, portfolia, ekonomiky, počasí, receptů a zdravého stárnutí."
+    description = "Ringkasan harian stabilitas pasar, portofolio, ekonomi, cuaca, resep, dan hidup sehat." if profile["language"] == "id" else "Denní přehled stability trhu, portfolia, ekonomiky, počasí, receptů a zdravého stárnutí."
     farewell = "Semoga hari Anda menyenangkan, tenang, bahagia, dan aman!" if profile["language"] == "id" else "Přeji hezký, klidný, šťastný a bezpečný den!"
     language_link = '<p><a href="../index.html">Česká verze</a></p>' if profile["language"] == "id" else '<p><a href="id/index.html">Versi Bahasa Indonesia</a></p>'
     return f'''<!doctype html>

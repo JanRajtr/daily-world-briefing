@@ -1,6 +1,6 @@
 # Denní přehled trhů a zdravého života
 
-Plně automatizovaný český přehled. GitHub Actions počítá transparentní skóre tržního rizika a seznam nástrojů v EUR, sbírá důvěryhodné veřejné ekonomické zdroje a přidává místní počasí, jídelníček a tip pro zdravé stárnutí. Groq slouží především k věrnému překladu a zkrácení dodaného zdrojového obsahu, nikoli k vymýšlení faktů.
+Plně automatizovaný český přehled. GitHub Actions počítá transparentní skóre stability trhu z veřejných ekonomických ukazatelů, sbírá důvěryhodné veřejné ekonomické zdroje a přidává místní počasí, jídelníček a tip pro zdravé stárnutí. Groq slouží především k věrnému překladu a zkrácení dodaného zdrojového obsahu, nikoli k vymýšlení faktů.
 
 Jeden společný generátor nyní vytváří dva profily definované v `config/profiles.json`: `cs-buddhist` v češtině s ověřeným buddhistickým učením a `id-islamic` v Bahasa Indonesia s ověřeným islámským učením. Česká verze zůstává na `/index.html`, indonéská je na `/id/index.html` a obě stránky na sebe odkazují. Jazyk ani tradice nemají vlastní kopii generátoru; všem třem krokům se předává pouze `--profile`.
 
@@ -22,13 +22,12 @@ Rešerše citátu a buddhistického učení běží odděleně od ostatního den
 
 - `https://YOUR-USER.github.io/YOUR-REPO/index.html` — the current report, replaced on every run
 - `https://YOUR-USER.github.io/YOUR-REPO/id/index.html` — stejný přehled v Bahasa Indonesia s islámskou duchovní částí
-- `.../report.json` — metadata for the current report
-- a composite 0–100 score based on VIX, S&P 500 drawdown and realized volatility, high-yield spreads, financial conditions, the 10Y–2Y curve, unemployment momentum, CPI inflation and a Brent oil shock
-- a market watchlist showing each instrument's EUR price, one-day and one-month moves, distance from its trailing 252-session high, and position versus its 50-day average
+- `.../report.json` — metadata for the current report, including `market.stability_score`
+- a composite 0–100 market-stability score, calculated as 100 minus the weighted risk score based on VIX, S&P 500 drawdown and realized volatility, high-yield spreads, financial conditions, the 10Y–2Y curve, unemployment momentum, CPI inflation and a Brent oil shock; higher values mean more stable conditions
 - an event-driven ASML or Novartis earnings preview when an official investor-relations source confirms a date within seven days, with sourced consensus, guidance, key metrics, quarterly history, options-implied move and analytical scenarios when available
 - page breaks before major sections for cleaner pagination in Kobo and other EPUB-style readers
 
-The HTML uses a single semantic `<article>`, real headings and lists, no JavaScript, no external fonts and no images. This gives Instapaper a clean article to parse and keeps the Kobo version light. The watchlist deliberately uses list items instead of a table because Kobo's Instapaper integration flattens table cells.
+The HTML uses a single semantic `<article>`, real headings and lists, no JavaScript, no external fonts and no images. This gives Instapaper a clean article to parse and keeps the Kobo version light. The market section publishes only the overall stability number, without individual indicator values or a position watchlist.
 
 ## Earnings preview
 
@@ -69,7 +68,7 @@ The scheduled run is every day at **06:15 UTC** (07:15 in Prague winter time, 08
 
 1. Determines today's date in `Europe/Prague` (or validates the manual date).
 2. Downloads observations from the official FRED API (`api.stlouisfed.org`) using the `FRED_API_KEY` secret; without the key it falls back to the public graph CSV endpoint, whose bot protection may answer HTTP 403.
-3. Retries transient downloads. A partial report is allowed only while at least 50% of the configured weight remains; missing indicators are disclosed in the article.
+3. Retries transient downloads. A partial report is allowed only while at least 50% of the configured weight remains; the article shows a generic incomplete-data warning without listing individual indicators.
 4. Replaces `index.html` and its tiny JSON metadata record with the current report.
 5. Commits the generated `site/` files back to the repository using GitHub's built-in token.
 6. Deploys only `site/` through the official GitHub Pages actions.
@@ -80,7 +79,7 @@ Scheduled runs send the Czech root report to the primary Instapaper account and,
 
 ## Methodology
 
-Each indicator is converted to a risk score from 0 to 100 by linear interpolation between five fixed thresholds. The composite is the weighted average across available indicators:
+Each indicator is converted internally to a risk score from 0 to 100 by linear interpolation between five fixed thresholds. The composite risk score is the weighted average across available indicators, and the published market-stability score is `100 − composite risk score`:
 
 | Indicator | Weight | Direction interpreted as risk |
 |---|---:|---|
@@ -94,9 +93,9 @@ Each indicator is converted to a risk score from 0 to 100 by linear interpolatio
 | US CPI, year over year | 8% | higher |
 | Brent oil, absolute 20-observation move | 6% | larger shock |
 
-Thresholds are intentionally explicit in `scripts/generate_report.py`; edit them there to match your own framework. The five output states are Low (0–24), Guarded (25–44), Elevated (45–64), High (65–79) and Severe (80–100).
+Thresholds are intentionally explicit in `scripts/generate_report.py`; edit them there to match your own framework. Only the resulting stability number is published; individual indicator values, risk drivers and position details are omitted from the report.
 
-This is monitoring, not a forecast, trading system or investment recommendation. FRED republishes several series from third parties; each report names the underlying source and links to the relevant series page. Daily series can contain holidays and delayed observations, while weekly/monthly indicators naturally carry older as-of dates.
+This is monitoring, not a forecast, trading system or investment recommendation. FRED republishes several series from third parties; the underlying series and source labels remain explicit in `scripts/generate_report.py`. Daily series can contain holidays and delayed observations, while weekly/monthly indicators naturally carry older as-of dates.
 
 ## Local test
 
