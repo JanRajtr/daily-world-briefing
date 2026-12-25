@@ -1,15 +1,15 @@
 {
-  "date": "2026-12-24",
-  "generated_at": "2026-12-24T13:03:02Z",
+  "date": "2026-12-25",
+  "generated_at": "2026-12-25T12:51:46Z",
   "market": {
-    "date": "2026-12-24",
-    "stability_score": 67.04215937266878,
-    "generated_at": "2026-12-24T13:02:36Z",
+    "date": "2026-12-25",
+    "stability_score": 68.6351593726688,
+    "generated_at": "2026-12-25T12:51:09Z",
     "profile": "id-islamic"
   },
   "news": {
-    "date": "2026-12-24",
-    "generated_at": "2026-12-24T13:03:02Z",
+    "date": "2026-12-25",
+    "generated_at": "2026-12-25T12:51:46Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -29,8 +29,7 @@
       "model": "mistral-medium-latest",
       "max_completion_tokens": 1000,
       "quote": "present",
-      "spiritual_teaching": "omitted",
-      "spiritual_teaching_reason": "Mistral conversations returned no teaching with text, author, work, and a valid source URL"
+      "spiritual_teaching": "present"
     },
     "extras": {
       "status": "ok",
@@ -56,7 +55,7 @@
     "source_profile": "cs-buddhist"
   },
   "flight": {
-    "price_czk": 91840,
+    "price_czk": 91897,
     "outbound_date": "2027-06-01",
     "return_date": "2027-07-01",
     "airlines": [
@@ -65,7 +64,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-24T13:01:27+00:00",
+    "checked_at": "2026-12-25T12:50:01+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "id-islamic"
