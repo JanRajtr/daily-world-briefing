@@ -1,15 +1,15 @@
 {
-  "date": "2026-12-27",
-  "generated_at": "2026-12-27T12:15:58Z",
+  "date": "2026-12-28",
+  "generated_at": "2026-12-28T14:58:55Z",
   "market": {
-    "date": "2026-12-27",
-    "stability_score": 68.6351593726688,
-    "generated_at": "2026-12-27T12:15:38Z",
+    "date": "2026-12-28",
+    "stability_score": 69.40915937266878,
+    "generated_at": "2026-12-28T14:58:33Z",
     "profile": "cs-buddhist"
   },
   "news": {
-    "date": "2026-12-27",
-    "generated_at": "2026-12-27T12:15:58Z",
+    "date": "2026-12-28",
+    "generated_at": "2026-12-28T14:58:55Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -66,7 +66,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-27T12:20:36+00:00",
+    "checked_at": "2026-12-28T15:03:51+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "cs-buddhist"
