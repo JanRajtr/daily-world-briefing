@@ -1,15 +1,15 @@
 {
-  "date": "2026-12-29",
-  "generated_at": "2026-12-29T14:07:33Z",
+  "date": "2026-12-30",
+  "generated_at": "2026-12-30T13:18:32Z",
   "market": {
-    "date": "2026-12-29",
-    "stability_score": 70.05420233774149,
-    "generated_at": "2026-12-29T14:07:11Z",
+    "date": "2026-12-30",
+    "stability_score": 69.20211041722845,
+    "generated_at": "2026-12-30T13:18:09Z",
     "profile": "cs-buddhist"
   },
   "news": {
-    "date": "2026-12-29",
-    "generated_at": "2026-12-29T14:07:33Z",
+    "date": "2026-12-30",
+    "generated_at": "2026-12-30T13:18:32Z",
     "ai_used": true,
     "ai_provider": "mistral",
     "model": "mistral-medium-latest",
@@ -57,7 +57,7 @@
     "successful_date_pairs": 10
   },
   "flight": {
-    "price_czk": 91860,
+    "price_czk": 91937,
     "outbound_date": "2027-06-01",
     "return_date": "2027-07-01",
     "airlines": [
@@ -66,7 +66,7 @@
     "outbound_stops": 1,
     "duration_minutes": 1000,
     "url": "https://www.google.com/travel/flights?hl=cs&gl=cz&curr=CZK&tfs=CBwQAhogEgoyMDI3LTA2LTAxKAFqBwgBEgNQUkdyBwgBEgNDR0saIBIKMjAyNy0wNy0wMSgBagcIARIDQ0dLcgcIARIDUFJHQAFIA3ABmAEB&tfu=EgIIAg",
-    "checked_at": "2026-12-29T14:12:53+00:00",
+    "checked_at": "2026-12-30T13:23:47+00:00",
     "sampled_date_pairs": 10
   },
   "profile": "cs-buddhist"
